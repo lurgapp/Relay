@@ -756,6 +756,18 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -772,6 +784,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 internal interface IntegrityCheckingUniffiLib : Library {
     // Integrity check functions only
     fun uniffi_relay_core_checksum_method_relayengine_add_contact_from_qr(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_clear_relay_pool(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_create_group(
 ): Short
@@ -797,15 +811,25 @@ fun uniffi_relay_core_checksum_method_relayengine_on_bytes_received(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_on_link_up(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_panic_wipe(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_pop_outbound_packets(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_qr_payload(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_regenerate_identity(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_send_media_message(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_send_media_message_chunked(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_send_text_message(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_set_ack_enabled(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_set_broadcast_visible(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_set_relay_enabled(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_update_nickname(
 ): Short
@@ -868,6 +892,8 @@ fun uniffi_relay_core_fn_constructor_relayengine_new(`dbPath`: RustBuffer.ByValu
 ): Pointer
 fun uniffi_relay_core_fn_method_relayengine_add_contact_from_qr(`ptr`: Pointer,`qrPayload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_clear_relay_pool(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_create_group(`ptr`: Pointer,`title`: RustBuffer.ByValue,`memberIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_drain_events(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -892,9 +918,13 @@ fun uniffi_relay_core_fn_method_relayengine_on_bytes_received(`ptr`: Pointer,`pe
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_on_link_up(`ptr`: Pointer,`peerId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_relay_core_fn_method_relayengine_panic_wipe(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_pop_outbound_packets(`ptr`: Pointer,`maxMtu`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_qr_payload(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_regenerate_identity(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_send_media_message(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mediaType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -902,6 +932,12 @@ fun uniffi_relay_core_fn_method_relayengine_send_media_message_chunked(`ptr`: Po
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_send_text_message(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`replyToId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_set_ack_enabled(`ptr`: Pointer,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_relay_core_fn_method_relayengine_set_broadcast_visible(`ptr`: Pointer,`visible`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_relay_core_fn_method_relayengine_set_relay_enabled(`ptr`: Pointer,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_update_nickname(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun ffi_relay_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1033,6 +1069,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_add_contact_from_qr() != 18392.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_clear_relay_pool() != 14983.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_create_group() != 59960.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1069,10 +1108,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_on_link_up() != 47959.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_panic_wipe() != 15535.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_pop_outbound_packets() != 41434.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_qr_payload() != 18434.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_regenerate_identity() != 47664.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_send_media_message() != 21153.toShort()) {
@@ -1082,6 +1127,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_send_text_message() != 54407.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_set_ack_enabled() != 18580.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_set_broadcast_visible() != 11546.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_set_relay_enabled() != 25188.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_update_nickname() != 8292.toShort()) {
@@ -1554,6 +1608,8 @@ public interface RelayEngineInterface {
      */
     fun `addContactFromQr`(`qrPayload`: kotlin.String): Contact
     
+    fun `clearRelayPool`()
+    
     fun `createGroup`(`title`: kotlin.String, `memberIds`: List<kotlin.String>): ChatSummary
     
     fun `drainEvents`(): EngineEvents
@@ -1591,6 +1647,8 @@ public interface RelayEngineInterface {
      */
     fun `onLinkUp`(`peerId`: kotlin.String)
     
+    fun `panicWipe`()
+    
     /**
      * Pull a prioritised, MTU-correct frame batch. Ordering is strictly:
      * ACK/control → text → media manifest → media chunks. Transit traffic is
@@ -1599,6 +1657,8 @@ public interface RelayEngineInterface {
     fun `popOutboundPackets`(`maxMtu`: kotlin.UInt, `limit`: kotlin.UInt): List<OutboundPacket>
     
     fun `qrPayload`(): kotlin.String
+    
+    fun `regenerateIdentity`(`nickname`: kotlin.String): IdentityInfo
     
     /**
      * Default media chunk size is BLE-friendly (4 KiB). The Wi-Fi Direct path
@@ -1609,6 +1669,12 @@ public interface RelayEngineInterface {
     fun `sendMediaMessageChunked`(`chatId`: kotlin.String, `filePath`: kotlin.String, `mediaType`: MediaType, `chunkSize`: kotlin.UInt): Message
     
     fun `sendTextMessage`(`chatId`: kotlin.String, `text`: kotlin.String, `replyToId`: kotlin.String?): Message
+    
+    fun `setAckEnabled`(`enabled`: kotlin.Boolean)
+    
+    fun `setBroadcastVisible`(`visible`: kotlin.Boolean)
+    
+    fun `setRelayEnabled`(`enabled`: kotlin.Boolean)
     
     fun `updateNickname`(`nickname`: kotlin.String): IdentityInfo
     
@@ -1723,6 +1789,18 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     }
     )
     }
+    
+
+    
+    @Throws(RelayException::class)override fun `clearRelayPool`()
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_clear_relay_pool(
+        it, _status)
+}
+    }
+    
     
 
     
@@ -1892,6 +1970,18 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
+    @Throws(RelayException::class)override fun `panicWipe`()
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_panic_wipe(
+        it, _status)
+}
+    }
+    
+    
+
+    
     /**
      * Pull a prioritised, MTU-correct frame batch. Ordering is strictly:
      * ACK/control → text → media manifest → media chunks. Transit traffic is
@@ -1916,6 +2006,19 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     uniffiRustCallWithError(RelayException) { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_qr_payload(
         it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(RelayException::class)override fun `regenerateIdentity`(`nickname`: kotlin.String): IdentityInfo {
+            return FfiConverterTypeIdentityInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_regenerate_identity(
+        it, FfiConverterString.lower(`nickname`),_status)
 }
     }
     )
@@ -1963,6 +2066,39 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     }
     )
     }
+    
+
+    override fun `setAckEnabled`(`enabled`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_set_ack_enabled(
+        it, FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    
+    
+
+    override fun `setBroadcastVisible`(`visible`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_set_broadcast_visible(
+        it, FfiConverterBoolean.lower(`visible`),_status)
+}
+    }
+    
+    
+
+    override fun `setRelayEnabled`(`enabled`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_set_relay_enabled(
+        it, FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    
     
 
     

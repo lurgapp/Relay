@@ -64,6 +64,9 @@ class RelayRepository(private val context: Context) {
     private val _stats = MutableStateFlow<RelayStats?>(null)
     val stats: StateFlow<RelayStats?> = _stats.asStateFlow()
 
+    private val _statuses = MutableStateFlow<Map<String, MessageStatus>>(emptyMap())
+    val statuses: StateFlow<Map<String, MessageStatus>> = _statuses.asStateFlow()
+
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
@@ -109,6 +112,30 @@ class RelayRepository(private val context: Context) {
     }
 
     suspend fun qrPayload(): String = onEngine { it.qrPayload() }
+
+    suspend fun fingerprint(): String = onEngine { it.fingerprint() }
+
+    suspend fun setRelayEnabled(enabled: Boolean) = onEngine { it.setRelayEnabled(enabled) }
+    suspend fun setAckEnabled(enabled: Boolean) = onEngine { it.setAckEnabled(enabled) }
+    suspend fun setBroadcastVisible(visible: Boolean) = onEngine { it.setBroadcastVisible(visible) }
+    suspend fun clearRelayPool() {
+        onEngine { it.clearRelayPool() }
+        _stats.value = onEngine { it.getStats() }
+    }
+    suspend fun regenerateIdentity(nickname: String): IdentityInfo {
+        val info = onEngine { it.regenerateIdentity(nickname) }
+        _identity.value = info
+        return info
+    }
+    suspend fun panicWipe() {
+        onEngine { it.panicWipe() }
+        _identity.value = null
+        _chats.value = emptyList()
+        _contacts.value = emptyList()
+        _messages.value = emptyMap()
+        _statuses.value = emptyMap()
+        refreshChats()
+    }
 
     suspend fun addContact(qrPayload: String): Contact {
         val contact = onEngine { it.addContactFromQr(qrPayload) }
@@ -196,6 +223,9 @@ class RelayRepository(private val context: Context) {
 
     private fun mergeMessages(incoming: List<Message>) {
         if (incoming.isEmpty()) return
+        val statuses = _statuses.value.toMutableMap()
+        for (message in incoming) statuses.putIfAbsent(message.id, message.status)
+        _statuses.value = statuses
         val next = _messages.value.toMutableMap()
         val byChat = incoming.groupBy { it.chatId }
         for ((chatId, additions) in byChat) {
@@ -210,25 +240,10 @@ class RelayRepository(private val context: Context) {
     }
 
     private fun applyReceipts(receipts: List<DeliveryReceipt>) {
-        val byId = receipts.associateBy { it.messageId }
-        val next = _messages.value.toMutableMap()
-        for ((chatId, list) in next) {
-            var changed = false
-            val updated = list.map { message ->
-                val receipt = byId[message.id]
-                if (receipt != null) {
-                    changed = true
-                    message.copy(
-                        status = receipt.status,
-                        deliveredAtMs = message.deliveredAtMs ?: receipt.timestampMs,
-                    )
-                } else {
-                    message
-                }
-            }
-            if (changed) next[chatId] = updated
-        }
-        _messages.value = next
+        if (receipts.isEmpty()) return
+        val next = _statuses.value.toMutableMap()
+        for (receipt in receipts) next[receipt.messageId] = receipt.status
+        _statuses.value = next
     }
 
     private fun applyMediaProgress(progress: List<MediaProgress>) {

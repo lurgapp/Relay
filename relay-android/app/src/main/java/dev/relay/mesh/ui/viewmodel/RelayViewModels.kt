@@ -8,6 +8,7 @@ import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.core.Contact
 import dev.relay.mesh.core.IdentityInfo
 import dev.relay.mesh.core.MediaType
+import dev.relay.mesh.core.MessageStatus
 import dev.relay.mesh.core.Message
 import dev.relay.mesh.core.RelayStats
 import dev.relay.mesh.data.RelayRepository
@@ -103,6 +104,8 @@ class ChatViewModel(
     val messages: StateFlow<List<Message>> = repository.messages
         .map { it[chatId].orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val statuses: StateFlow<Map<String, MessageStatus>> = repository.statuses
 
     val chat: StateFlow<ChatSummary?> = repository.chats
         .map { chats -> chats.firstOrNull { it.id == chatId } }

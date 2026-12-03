@@ -1112,6 +1112,12 @@ impl Database {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
+    pub fn clear_relay_pool(&self) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM relay_pool", [])?;
+        Ok(())
+    }
+
     pub fn reset_relay_attempts(&self) -> Result<()> {
         let conn = self.conn.lock();
         conn.execute("UPDATE relay_pool SET last_sent_at_ms=NULL", [])?;
@@ -1170,6 +1176,33 @@ impl Database {
             "DELETE FROM relay_pool WHERE expires_at_ms <= ?1",
             params![now],
         )?;
+        Ok(())
+    }
+
+    pub fn wipe_all(&self) -> Result<()> {
+        let conn = self.conn.lock();
+        let tx = conn.unchecked_transaction()?;
+        for table in [
+            "media_chunks",
+            "media",
+            "messages",
+            "chat_members",
+            "chats",
+            "contacts",
+            "outbox",
+            "relay_pool",
+            "seen_packets",
+            "identity",
+        ] {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+        tx.execute(
+            "INSERT INTO chats
+                (id, kind, title, ttl, created_at_ms, last_message_at_ms, last_message_preview, unread)
+             VALUES (?1, 'broadcast', 'Локальный эфир (Рядом)', 2, ?2, 0, '', 0)",
+            params![BROADCAST_CHAT_ID, now_ms()],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

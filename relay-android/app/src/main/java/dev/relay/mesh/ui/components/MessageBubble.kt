@@ -1,6 +1,7 @@
 package dev.relay.mesh.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -44,6 +46,7 @@ import java.io.File
 @Composable
 fun MessageBubble(
     message: Message,
+    status: MessageStatus,
     showSender: Boolean,
     onReply: (Message) -> Unit,
     onOpenMedia: (Message) -> Unit,
@@ -57,13 +60,15 @@ fun MessageBubble(
 
     val outgoing = message.isOutgoing
     val shape = if (outgoing) {
-        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp)
+        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp)
     } else {
-        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 6.dp)
+        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
     }
     val bubbleColor = if (outgoing) colors.outgoingBubble else colors.incomingBubble
-    val textColor = MaterialTheme.colorScheme.onSurface
-    val footerColor = if (outgoing) colors.accent.copy(alpha = 0.75f) else colors.muted
+    val textColor = if (outgoing) {
+        if (colors.background.luminance() > 0.5f) colors.text else colors.text
+    } else colors.text
+    val footerColor = if (outgoing) colors.outgoingSub.copy(alpha = 0.9f) else colors.muted
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -79,9 +84,12 @@ fun MessageBubble(
                 modifier = Modifier
                     .clip(shape)
                     .background(bubbleColor)
+                    .then(if (!outgoing && colors.background.luminance() > 0.5f) {
+                        Modifier.border(0.5.dp, colors.line, shape)
+                    } else Modifier)
                     .padding(
-                        horizontal = if (message.media?.mediaType == MediaType.IMAGE) 4.dp else 12.dp,
-                        vertical = if (message.media?.mediaType == MediaType.IMAGE) 4.dp else 8.dp,
+                        horizontal = if (message.media?.mediaType == MediaType.IMAGE) 4.dp else 11.dp,
+                        vertical = if (message.media?.mediaType == MediaType.IMAGE) 4.dp else 7.dp,
                     ),
             ) {
                 if (showSender && !outgoing) {
@@ -89,16 +97,15 @@ fun MessageBubble(
                         text = message.senderName,
                         color = colors.accent,
                         style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 1.dp, vertical = 2.dp),
                     )
                 }
-                message.replyToId?.let {
-                    ReplyQuote()
-                }
+                message.replyToId?.let { ReplyQuote(outgoing) }
                 when (message.kind) {
-                    MessageKind.IMAGE -> ImageContent(message, onOpenMedia)
+                    MessageKind.IMAGE -> ImageContent(message, status, onOpenMedia)
                     MessageKind.VOICE -> message.media?.let { media ->
-                        VoicePlayer(media = media, isOutgoing = outgoing, modifier = Modifier.padding(top = 4.dp))
+                        VoicePlayer(media = media, isOutgoing = outgoing, modifier = Modifier.padding(top = 2.dp))
                     }
                     MessageKind.FILE -> FileContent(message)
                     else -> if (message.text.isNotEmpty()) {
@@ -106,7 +113,7 @@ fun MessageBubble(
                             text = message.text,
                             color = textColor,
                             style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 1.dp, vertical = 1.dp),
                         )
                     }
                 }
@@ -115,13 +122,13 @@ fun MessageBubble(
                         text = message.text,
                         color = textColor,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                     )
                 }
                 Row(
                     modifier = Modifier
                         .align(Alignment.End)
-                        .padding(start = 12.dp, top = 3.dp, end = 2.dp),
+                        .padding(start = 12.dp, top = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -132,7 +139,7 @@ fun MessageBubble(
                     )
                     if (outgoing) {
                         DeliveryTicks(
-                            status = message.status,
+                            status = status,
                             tint = footerColor,
                             deliveredTint = colors.accent,
                         )
@@ -144,22 +151,24 @@ fun MessageBubble(
     }
 }
 
+private fun Color.luminance(): Float = 0.299f * red + 0.587f * green + 0.114f * blue
+
 @Composable
-private fun ReplyQuote() {
+private fun ReplyQuote(outgoing: Boolean) {
     val colors = LocalRelayColors.current
     Row(
         modifier = Modifier
-            .padding(horizontal = 2.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.accent.copy(alpha = 0.08f))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 1.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.accent.copy(alpha = 0.10f))
+            .padding(horizontal = 7.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Box(
             Modifier
-                .width(3.dp)
-                .height(24.dp)
+                .width(2.5.dp)
+                .height(22.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(colors.accent),
         )
@@ -172,10 +181,10 @@ private fun ReplyQuote() {
 }
 
 @Composable
-private fun ImageContent(message: Message, onOpenMedia: (Message) -> Unit) {
+private fun ImageContent(message: Message, status: MessageStatus, onOpenMedia: (Message) -> Unit) {
     val media = message.media ?: return
     val view = LocalView.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     val path = media.filePath
     val width = media.width?.toInt() ?: 0
     val height = media.height?.toInt() ?: 0
@@ -184,11 +193,7 @@ private fun ImageContent(message: Message, onOpenMedia: (Message) -> Unit) {
     Box(
         modifier = Modifier
             .widthIn(min = 180.dp, max = 300.dp)
-            .height(if (width > 0 && height > 0) {
-                (300f * height / width).dp.coerceIn(140.dp, 380.dp)
-            } else {
-                220.dp
-            })
+            .height(if (width > 0 && height > 0) (300f * height / width).dp.coerceIn(140.dp, 380.dp) else 220.dp)
             .clip(shape)
             .clickable(enabled = media.complete && path != null) {
                 Haptics.click(view)
@@ -205,17 +210,9 @@ private fun ImageContent(message: Message, onOpenMedia: (Message) -> Unit) {
             )
         } else {
             Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                Color(0xFF1A2B28),
-                                Color(0xFF0D1715),
-                            ),
-                        ),
-                    ),
+                Modifier.fillMaxWidth().height(220.dp).background(
+                    Brush.linearGradient(listOf(Color(0xFF1A2B28), Color(0xFF0D1715))),
+                ),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
@@ -226,33 +223,24 @@ private fun ImageContent(message: Message, onOpenMedia: (Message) -> Unit) {
                     modifier = Modifier.size(54.dp),
                 )
                 Text(
-                    text = "$receivedChunks/$totalChunks",
+                    "$receivedChunks/$totalChunks",
                     color = Color.White,
                     style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
         Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
-                    ),
-                )
+                .background(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
                 .padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                text = formatClock(message.timestampMs),
-                color = Color.White.copy(alpha = 0.9f),
-                style = MaterialTheme.typography.labelSmall,
-            )
+            Text(formatClock(message.timestampMs), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
             if (message.isOutgoing) {
                 DeliveryTicks(
-                    status = message.status,
+                    status = status,
                     tint = Color.White.copy(alpha = 0.75f),
                     deliveredTint = LocalRelayColors.current.accent,
                 )
@@ -267,35 +255,32 @@ private fun FileContent(message: Message) {
     val colors = LocalRelayColors.current
     Row(
         modifier = Modifier
-            .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.04f))
-            .padding(10.dp),
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.accent.copy(alpha = 0.06f))
+            .padding(9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Box(
-            Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.accent.copy(alpha = 0.14f)),
+            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(colors.accent.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Rounded.Description, contentDescription = null, tint = colors.accent)
         }
         Column {
             Text(
-                text = media?.fileName ?: "Файл",
-                color = MaterialTheme.colorScheme.onSurface,
+                media?.fileName ?: "Файл",
                 style = MaterialTheme.typography.bodyMedium,
+                color = colors.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 220.dp),
+                modifier = Modifier.widthIn(max = 210.dp),
             )
             Text(
-                text = media?.let { formatBytes(it.sizeBytes.toLong()) } ?: "Готовится",
-                color = colors.muted,
+                media?.let { formatBytes(it.sizeBytes.toLong()) } ?: "Готовится",
                 style = MaterialTheme.typography.labelSmall,
+                color = colors.muted,
             )
         }
     }
@@ -311,8 +296,8 @@ private fun SystemMessage(message: Message, modifier: Modifier) {
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier
                 .padding(vertical = 4.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.04f))
+                .clip(RoundedCornerShape(999.dp))
+                .background(colors.surfaceAlt)
                 .padding(horizontal = 12.dp, vertical = 5.dp),
         )
     }

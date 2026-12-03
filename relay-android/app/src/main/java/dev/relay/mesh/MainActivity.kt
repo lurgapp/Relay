@@ -12,9 +12,12 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -56,8 +59,10 @@ import dev.relay.mesh.ui.screens.chat.ChatScreen
 import dev.relay.mesh.ui.screens.chats.ChatsScreen
 import dev.relay.mesh.ui.screens.onboarding.OnboardingScreen
 import dev.relay.mesh.ui.screens.settings.SettingsScreen
-import dev.relay.mesh.ui.screens.qr.QrScreen
+import dev.relay.mesh.ui.screens.add.AddContactScreen
 import dev.relay.mesh.ui.theme.RelayTheme
+import dev.relay.mesh.ui.theme.RelayThemeMode
+import dev.relay.mesh.ui.theme.ThemeController
 
 class MainActivity : ComponentActivity() {
     private var requestedRoute by mutableStateOf<String?>(null)
@@ -65,9 +70,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ThemeController.init(this)
+        if (getSharedPreferences("relay_privacy", MODE_PRIVATE).getBoolean("screen_security", false)) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
         requestedRoute = intent?.getStringExtra("route")
         setContent {
-            RelayTheme(darkTheme = true, amoled = true, dynamicColor = true) {
+            val mode by ThemeController.mode.collectAsStateWithLifecycle()
+            val amoled by ThemeController.amoled.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val dark = when (mode) {
+                RelayThemeMode.System -> systemDark
+                RelayThemeMode.Light -> false
+                RelayThemeMode.Dark -> true
+            }
+            RelayTheme(darkTheme = dark, amoled = amoled && dark) {
                 RelayRoot(requestedRoute)
             }
         }
@@ -121,16 +138,22 @@ private fun MainNavigation(hasIdentity: Boolean, requestedRoute: String?) {
         navController = nav,
         startDestination = "chats",
         enterTransition = {
-            fadeIn(tween(260)) + scaleIn(initialScale = 0.985f, animationSpec = tween(320))
+            slideInHorizontally(tween(320)) { it } + fadeIn(tween(240))
         },
-        exitTransition = { fadeOut(tween(160)) },
-        popEnterTransition = { fadeIn(tween(200)) },
-        popExitTransition = { fadeOut(tween(150)) },
+        exitTransition = {
+            slideOutHorizontally(tween(320)) { -it / 4 } + fadeOut(tween(240))
+        },
+        popEnterTransition = {
+            slideInHorizontally(tween(320)) { -it / 4 } + fadeIn(tween(200))
+        },
+        popExitTransition = {
+            slideOutHorizontally(tween(320)) { it } + fadeOut(tween(200))
+        },
     ) {
         composable("chats") {
             ChatsScreen(
                 onOpenChat = { chatId -> nav.navigate("chat/${Uri.encode(chatId)}") },
-                onOpenQr = { nav.navigate("qr") },
+                onOpenAdd = { nav.navigate("add") },
                 onOpenSettings = { nav.navigate("settings") },
             )
         }
@@ -141,8 +164,14 @@ private fun MainNavigation(hasIdentity: Boolean, requestedRoute: String?) {
             val chatId = Uri.decode(entry.arguments?.getString("chatId").orEmpty())
             ChatScreen(chatId = chatId, onBack = { nav.popBackStack() })
         }
-        composable("qr") {
-            QrScreen(onClose = { nav.popBackStack() })
+        composable("add") {
+            AddContactScreen(
+                onClose = { nav.popBackStack() },
+                onContactAdded = { chatId ->
+                    nav.popBackStack()
+                    nav.navigate("chat/${Uri.encode(chatId)}") { launchSingleTop = true }
+                },
+            )
         }
         composable("settings") {
             SettingsScreen(onBack = { nav.popBackStack() })

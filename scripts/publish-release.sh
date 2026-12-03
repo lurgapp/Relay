@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APK="${1:-$ROOT/relay-android/app/build/outputs/apk/release/app-release.apk}"
-HOST="${RELAY_HOST:-root@relay.lurg.pro}"
+HOST="${RELAY_HOST:-root@89.125.56.225}"
 KEY="${RELAY_SSH_KEY:-$HOME/.ssh/lurg_deploy_ed25519}"
 ANDROID_HOME="${ANDROID_HOME:-$HOME/storage/AndroidSdk}"
 BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"

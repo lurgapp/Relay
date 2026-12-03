@@ -1,71 +1,58 @@
 package dev.relay.mesh.ui.screens.chats
 
-import android.Manifest
 import android.content.Context
-import android.os.Build
+import android.content.Intent
+import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.GroupAdd
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,39 +60,44 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.relay.mesh.RelayRuntime
 import dev.relay.mesh.core.ChatKind
 import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.service.MeshForegroundService
+import dev.relay.mesh.ui.components.LocalPulseDot
 import dev.relay.mesh.ui.components.MeshAvatar
-import dev.relay.mesh.ui.components.NearbyPulse
-import dev.relay.mesh.ui.components.glassSurface
 import dev.relay.mesh.ui.theme.LocalRelayColors
 import dev.relay.mesh.ui.viewmodel.ChatsViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.relay.mesh.ui.viewmodel.RelayViewModelFactory
 import dev.relay.mesh.util.Haptics
-import dev.relay.mesh.util.formatBytes
 import dev.relay.mesh.util.formatChatTime
+import dev.relay.mesh.util.generateQrBitmap
 import dev.relay.mesh.util.hasBluetoothPermissions
 import dev.relay.mesh.util.requiredMeshPermissions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsScreen(
     onOpenChat: (String) -> Unit,
-    onOpenQr: () -> Unit,
+    onOpenAdd: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val repository = RelayRuntime.repository
@@ -113,142 +105,46 @@ fun ChatsScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val colors = LocalRelayColors.current
-    val chats by vm.filtered.collectAsStateWithLifecycle()
+    val identity by vm.identity.collectAsStateWithLifecycle()
+    val chats by vm.chats.collectAsStateWithLifecycle()
     val peers by vm.peers.collectAsStateWithLifecycle()
-    val stats by vm.stats.collectAsStateWithLifecycle()
-    val contacts by vm.contacts.collectAsStateWithLifecycle()
-    val query by vm.query.collectAsStateWithLifecycle()
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var showGroup by rememberSaveable { mutableStateOf(false) }
+    var showMyQr by rememberSaveable { mutableStateOf(false) }
     var permissionsOk by remember { mutableStateOf(hasBluetoothPermissions(context)) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         permissionsOk = hasBluetoothPermissions(context)
-        Haptics.confirm(view)
+        if (permissionsOk) MeshForegroundService.start(context)
     }
 
-    LaunchedEffect(permissionsOk) {
-        if (permissionsOk) {
-            runCatching { MeshForegroundService.start(context) }
-        }
+    LaunchedEffect(Unit) {
+        if (!permissionsOk) permissionLauncher.launch(requiredMeshPermissions())
+        else MeshForegroundService.start(context)
         vm.refresh()
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
 
-    Scaffold(
-        containerColor = Color.Transparent,
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    Haptics.click(view)
-                    onOpenQr()
-                },
-                containerColor = colors.accent,
-                contentColor = Color(0xFF04221C),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.padding(bottom = 8.dp),
-            ) {
-                Icon(Icons.Rounded.QrCode2, contentDescription = "QR-обмен")
-            }
-        },
-        modifier = Modifier.background(
-            Brush.verticalGradient(
-                listOf(
-                    MaterialTheme.colorScheme.background,
-                    MaterialTheme.colorScheme.background,
-                    colors.accent.copy(alpha = 0.035f),
-                ),
-            ),
-        ),
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp),
-        ) {
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Relay",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        letterSpacing = (-0.8).sp,
-                    )
-                    Text(
-                        text = "офлайн-эфир · store-carry-forward",
-                        color = colors.muted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                IconButton(onClick = { searching = !searching }) {
-                    Icon(
-                        if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = "Поиск",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-                IconButton(onClick = { showGroup = true }) {
-                    Icon(
-                        Icons.Rounded.GroupAdd,
-                        contentDescription = "Новая группа",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-                IconButton(onClick = { Haptics.click(view); onOpenSettings() }) {
-                    Icon(
-                        Icons.Rounded.Settings,
-                        contentDescription = "Настройки",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-            }
-            AnimatedVisibility(visible = searching, enter = fadeIn() + scaleIn(), exit = fadeOut()) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = vm::setQuery,
-                    singleLine = true,
-                    placeholder = { Text("Поиск по эфиру") },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                        focusedContainerColor = Color.White.copy(alpha = 0.03f),
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.02f),
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            NearbyStatus(
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(colors.surface)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Header(
                 nodeCount = peers.size,
-                active = permissionsOk,
-                totalSessions = stats?.activeSessions?.toInt() ?: 0,
-                onClick = {
-                    if (!permissionsOk) {
-                        permissionLauncher.launch(requiredMeshPermissions())
-                    }
-                },
+                onMyQr = { Haptics.click(view); showMyQr = true },
+                onSettings = { Haptics.click(view); onOpenSettings() },
             )
-            AnimatedVisibility(visible = !permissionsOk) {
+            if (!permissionsOk) {
                 Row(
-                    modifier = Modifier
+                    Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .glassSurface(RoundedCornerShape(14.dp))
-                        .clickable {
-                            permissionLauncher.launch(requiredMeshPermissions())
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .clickable { permissionLauncher.launch(requiredMeshPermissions()) }
+                        .background(colors.accentSoft)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = "Разрешите Bluetooth и Wi-Fi, чтобы выйти в эфир",
                         color = colors.accent,
@@ -256,358 +152,293 @@ fun ChatsScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            if (chats.isEmpty()) {
-                EmptyChats(hasPeers = peers.isNotEmpty())
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 108.dp),
-                    modifier = Modifier.fillMaxSize(),
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 96.dp),
+            ) {
+                items(chats, key = { it.id }) { chat ->
+                    ChatRow(chat = chat, onClick = { Haptics.tick(view); onOpenChat(chat.id) })
+                }
+            }
+        }
+
+        ScanFab(
+            onClick = { Haptics.click(view); onOpenAdd() },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 18.dp, bottom = 22.dp),
+        )
+    }
+
+    if (showMyQr) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val scope = rememberCoroutineScope()
+        val clipboard = LocalClipboardManager.current
+        var qr by remember { mutableStateOf<Bitmap?>(null) }
+        var fingerprint by remember { mutableStateOf("") }
+        var payload by remember { mutableStateOf("") }
+        LaunchedEffect(showMyQr, identity?.userId) {
+            runCatching {
+                payload = withContext(Dispatchers.IO) { repository.qrPayload() }
+                fingerprint = withContext(Dispatchers.IO) { repository.fingerprint() }
+                qr = withContext(Dispatchers.IO) { generateQrBitmap(payload, 720) }
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showMyQr = false },
+            sheetState = sheetState,
+            containerColor = colors.surface,
+            dragHandle = {
+                Box(
+                    Modifier
+                        .padding(top = 10.dp, bottom = 6.dp)
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.line),
+                )
+            },
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = identity?.nickname ?: "Мой QR-код",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.text,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Text(
+                    text = "Покажите этот код собеседнику для обмена ключами",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.muted,
+                    modifier = Modifier.padding(top = 3.dp, bottom = 12.dp),
+                )
+                Box(
+                    Modifier
+                        .size(196.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White)
+                        .border(1.dp, colors.line, RoundedCornerShape(20.dp))
+                        .padding(14.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    items(chats, key = { it.id }) { chat ->
-                        ChatRow(chat = chat, onClick = { onOpenChat(chat.id) })
+                    qr?.let {
+                        Image(
+                            bitmap = it.asImageBitmap(),
+                            contentDescription = "QR идентичности Relay",
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
+                }
+                Spacer(Modifier.height(14.dp))
+                val cleanFp = fingerprint.filter { it.isLetterOrDigit() }.lowercase()
+                val shortFp = if (cleanFp.length >= 12) {
+                    "ed25519: ${cleanFp.take(8)}...${cleanFp.takeLast(6)}"
+                } else "ed25519: …"
+                Text(
+                    text = shortFp,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                    color = colors.muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surfaceAlt)
+                        .clickable {
+                            clipboard.setText(AnnotatedString(cleanFp))
+                            Toast.makeText(context, "Отпечаток скопирован", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                Spacer(Modifier.height(18.dp))
+                androidx.compose.material3.Button(
+                    onClick = { scope.launch { sheetState.hide() }.invokeOnCompletion { showMyQr = false } },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text("Закрыть", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
     }
-
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        vm.refresh()
-    }
-
-    if (showGroup) {
-        CreateGroupDialog(
-            contacts = contacts,
-            onDismiss = { showGroup = false },
-            onCreate = { title, ids ->
-                vm.createGroup(title, ids) { chat ->
-                    showGroup = false
-                    onOpenChat(chat.id)
-                }
-            },
-        )
-    }
-
 }
 
 @Composable
-private fun NearbyStatus(
-    nodeCount: Int,
-    active: Boolean,
-    totalSessions: Int,
-    onClick: () -> Unit,
-) {
+private fun Header(nodeCount: Int, onMyQr: () -> Unit, onSettings: () -> Unit) {
     val colors = LocalRelayColors.current
-    val animatedNodes by animateFloatAsState(nodeCount.toFloat(), label = "nodes")
     Row(
-        modifier = Modifier
+        Modifier
             .fillMaxWidth()
-            .glassSurface(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .height(54.dp)
+            .background(colors.surface)
+            .border(width = 0.5.dp, color = colors.line)
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NearbyPulse(active = active && nodeCount > 0, color = if (active) colors.online else colors.muted, size = 26.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        Text("Relay", fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, color = colors.text)
+        Spacer(Modifier.width(10.dp))
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(colors.accentSoft)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LocalPulseDot(active = true, color = colors.online)
+            Spacer(Modifier.width(6.dp))
             Text(
-                text = when {
-                    !active -> "Эфир выключен"
-                    nodeCount > 0 -> "Рядом ${animatedNodes.toInt()} ${pluralNodes(animatedNodes.toInt())}"
-                    else -> "Сканирую эфир"
-                },
-                color = if (active && nodeCount > 0) colors.accent else MaterialTheme.colorScheme.onBackground,
-                style = MaterialTheme.typography.titleMedium,
+                text = nodeLabel(nodeCount),
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.accent,
                 fontWeight = FontWeight.SemiBold,
             )
-            Text(
-                text = if (active) {
-                    "BLE + Wi-Fi Direct · сессий $totalSessions · без интернета"
-                } else {
-                    "Нажмите, чтобы выдать разрешения"
-                },
-                color = colors.muted,
-                style = MaterialTheme.typography.labelSmall,
-            )
         }
+        Spacer(Modifier.weight(1f))
         Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(if (active) colors.online else colors.muted.copy(alpha = 0.5f)),
-        )
+            Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onMyQr),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.QrCode2, contentDescription = "Мой QR-код", tint = colors.accent, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(2.dp))
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onSettings),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Settings, contentDescription = "Настройки", tint = colors.accent, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
 @Composable
 private fun ChatRow(chat: ChatSummary, onClick: () -> Unit) {
     val colors = LocalRelayColors.current
-    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val background = if (pressed) colors.surfaceAlt else Color.Transparent
     val unread = chat.unreadCount > 0u
-    Row(
-        modifier = Modifier
+    Box(
+        Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable {
-                Haptics.tick(view)
-                onClick()
-            }
-            .padding(horizontal = 8.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .height(72.dp)
+            .background(background)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
-        if (chat.kind == ChatKind.BROADCAST) {
-            Box(
-                Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(colors.accent.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Campaign, contentDescription = null, tint = colors.accent, modifier = Modifier.size(26.dp))
-            }
-        } else {
-            MeshAvatar(name = chat.title, id = chat.id, size = 52.dp)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = chat.title,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = formatChatTime(chat.lastMessageAtMs),
-                    color = if (unread) colors.accent else colors.muted,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            Spacer(Modifier.height(3.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = chat.lastMessagePreview.ifBlank {
-                        when (chat.kind) {
-                            ChatKind.BROADCAST -> "Локальный эфир: TTL 2 прыжка"
-                            ChatKind.GROUP -> "${chat.memberCount} участников"
-                            ChatKind.DIRECT -> "Начните разговор"
-                        }
-                    },
-                    color = if (unread) MaterialTheme.colorScheme.onSurface else colors.muted,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (chat.kind == ChatKind.GROUP) {
-                    Icon(Icons.Rounded.Groups, contentDescription = null, tint = colors.muted, modifier = Modifier.size(13.dp))
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (chat.kind == ChatKind.BROADCAST) {
+                Box(
+                    Modifier.size(50.dp).clip(CircleShape).background(colors.accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Campaign, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp))
                 }
-                if (unread) {
+            } else {
+                MeshAvatar(name = chat.title, id = chat.id, size = 50.dp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = chat.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.text,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(colors.accent),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (chat.unreadCount > 99u) "99+" else chat.unreadCount.toString(),
-                            color = Color(0xFF04221C),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
+                    Text(
+                        text = formatChatTime(chat.lastMessageAtMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = chat.lastMessagePreview.ifBlank {
+                            when (chat.kind) {
+                                ChatKind.BROADCAST -> "TTL 2 прыжка"
+                                ChatKind.GROUP -> "${chat.memberCount} участников"
+                                ChatKind.DIRECT -> "Зашифрованный чат"
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (chat.kind == ChatKind.GROUP) {
+                        Spacer(Modifier.width(5.dp))
+                        Icon(Icons.Rounded.Groups, contentDescription = null, tint = colors.muted, modifier = Modifier.size(13.dp))
+                    }
+                    if (unread) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(colors.accent)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                if (chat.unreadCount > 99u) "99+" else chat.unreadCount.toString(),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun EmptyChats(hasPeers: Boolean) {
-    val colors = LocalRelayColors.current
-    Column(
-        modifier = Modifier.fillMaxSize().padding(bottom = 72.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
         Box(
             Modifier
-                .size(86.dp)
-                .clip(CircleShape)
-                .background(colors.accent.copy(alpha = 0.08f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Person, contentDescription = null, tint = colors.accent, modifier = Modifier.size(38.dp))
-        }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            text = if (hasPeers) "Эфир рядом" else "Пока тихо",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Text(
-            text = if (hasPeers) {
-                "Устройства обнаружены. Сообщение в «Локальном эфире» увидят все в радиусе двух прыжков."
-            } else {
-                "Включите Bluetooth на двух устройствах рядом — и отправьте первое сообщение в «Локальный эфир»."
-            },
-            color = colors.muted,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 36.dp, vertical = 8.dp),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                .align(Alignment.BottomStart)
+                .padding(start = 78.dp)
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(colors.line),
         )
     }
 }
 
 @Composable
-private fun ProfileSheet(
-    identity: dev.relay.mesh.core.IdentityInfo?,
-    stats: dev.relay.mesh.core.RelayStats?,
-    onOpenQr: () -> Unit,
-) {
+private fun ScanFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalRelayColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 20.dp),
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, spring(dampingRatio = 0.6f), label = "fab-scale")
+    Box(
+        modifier
+            .size(54.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(CircleShape)
+            .background(colors.accent)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            MeshAvatar(name = identity?.nickname ?: "Relay", id = identity?.userId ?: "self", size = 62.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = identity?.nickname ?: "Без имени",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = identity?.userId?.take(20)?.chunked(4)?.joinToString(" ") ?: "ключи не созданы",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.muted,
-                )
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(18.dp)).padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            StatCell("Пакетов", stats?.outboxPackets?.toString() ?: "0")
-            StatCell("Ретрансляция", stats?.relayPoolPackets?.toString() ?: "0")
-            StatCell("Пул", stats?.relayPoolBytes?.let { formatBytes(it.toLong()) } ?: "0 Б")
-            StatCell("Сессии", stats?.activeSessions?.toString() ?: "0")
-        }
-        Spacer(Modifier.height(16.dp))
-        TextButton(onClick = onOpenQr, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = colors.accent)
-            Spacer(Modifier.width(8.dp))
-            Text("Показать мой QR", color = colors.accent)
-        }
-        Text(
-            text = "Идентичность хранится только на устройстве. Резервное копирование отключено намеренно.",
-            color = colors.muted,
-            style = MaterialTheme.typography.labelSmall,
-        )
+        Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Сканировать QR собеседника", tint = Color.White, modifier = Modifier.size(24.dp))
     }
 }
 
-@Composable
-private fun StatCell(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = LocalRelayColors.current.muted, style = MaterialTheme.typography.labelSmall)
-        Text(value, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
+private fun nodeLabel(count: Int): String {
+    val mod10 = count % 10
+    val mod100 = count % 100
+    val word = when {
+        mod10 == 1 && mod100 != 11 -> "узел"
+        mod10 in 2..4 && mod100 !in 12..14 -> "узла"
+        else -> "узлов"
     }
-}
-
-
-@Composable
-private fun CreateGroupDialog(
-    contacts: List<dev.relay.mesh.core.Contact>,
-    onDismiss: () -> Unit,
-    onCreate: (String, List<String>) -> Unit,
-) {
-    val colors = LocalRelayColors.current
-    var title by rememberSaveable { mutableStateOf("") }
-    val selected = remember { mutableStateListOf<String>() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("Новая группа", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { if (it.length <= 48) title = it },
-                    placeholder = { Text("Название группы") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(12.dp))
-                if (contacts.isEmpty()) {
-                    Text(
-                        text = "Сначала добавьте собеседника через QR. Группа собирается из контактов.",
-                        color = colors.muted,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                } else {
-                    LazyColumn(Modifier.height(260.dp)) {
-                        items(contacts, key = { it.id }) { contact ->
-                            val checked = contact.id in selected
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        if (checked) selected.remove(contact.id) else selected.add(contact.id)
-                                    }
-                                    .padding(vertical = 4.dp, horizontal = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                MeshAvatar(contact.nickname, contact.id, size = 38.dp)
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    contact.nickname,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Checkbox(checked = checked, onCheckedChange = {
-                                    if (it) selected.add(contact.id) else selected.remove(contact.id)
-                                })
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onCreate(title.trim(), selected.toList()) },
-                enabled = title.trim().isNotEmpty() && selected.isNotEmpty(),
-            ) {
-                Text("Создать")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", color = colors.muted) } },
-    )
-}
-
-private fun pluralNodes(count: Int): String = when {
-    count % 10 == 1 && count % 100 != 11 -> "узел"
-    count % 10 in 2..4 && count % 100 !in 12..14 -> "узла"
-    else -> "узлов"
+    return "$count $word рядом"
 }

@@ -29,6 +29,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val message: StateFlow<String?> = _message.asStateFlow()
     private val _notifications = MutableStateFlow(UpdateNotifications.enabled(application))
     val notifications: StateFlow<Boolean> = _notifications.asStateFlow()
+    private val _fingerprint = MutableStateFlow("")
+    val fingerprint: StateFlow<String> = _fingerprint.asStateFlow()
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     val currentVersion: String = BuildConfig.VERSION_NAME
     val currentVersionCode: Int = BuildConfig.VERSION_CODE
@@ -37,6 +41,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     init {
         checkForUpdates(manual = false)
+        viewModelScope.launch {
+            runCatching { RelayRuntime.repository.fingerprint() }.onSuccess { _fingerprint.value = it }
+        }
     }
 
     fun checkForUpdates(manual: Boolean = true) {
@@ -95,6 +102,36 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setNotificationsEnabled(enabled: Boolean) {
         UpdateNotifications.setEnabled(getApplication(), enabled)
         _notifications.value = enabled
+    }
+
+    fun regenerateKeys(nickname: String) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching { RelayRuntime.repository.regenerateIdentity(nickname) }
+                .onSuccess {
+                    _fingerprint.value = runCatching { RelayRuntime.repository.fingerprint() }.getOrDefault("")
+                    _message.value = "Создана новая пара Ed25519 / X25519"
+                }
+                .onFailure { _message.value = it.message ?: "Не удалось перегенерировать ключи" }
+            _busy.value = false
+        }
+    }
+
+    fun clearRelayPool() {
+        viewModelScope.launch {
+            runCatching { RelayRuntime.repository.clearRelayPool() }
+                .onSuccess { _message.value = "Транзитный буфер очищен" }
+                .onFailure { _message.value = it.message ?: "Не удалось очистить буфер" }
+        }
+    }
+
+    fun panicWipe(onDone: () -> Unit) {
+        viewModelScope.launch {
+            runCatching { RelayRuntime.repository.panicWipe() }
+                .onSuccess { onDone() }
+                .onFailure { _message.value = it.message ?: "Сброс не удался" }
+        }
     }
 
     fun clearMessage() {

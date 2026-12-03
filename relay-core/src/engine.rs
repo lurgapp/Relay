@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
@@ -90,6 +90,9 @@ pub struct RelayEngine {
     rate: Mutex<HashMap<String, RateWindow>>,
     event_queue: Mutex<EngineEvents>,
     pow_difficulty: AtomicU32,
+    relay_enabled: AtomicBool,
+    ack_enabled: AtomicBool,
+    broadcast_visible: AtomicBool,
 }
 
 #[uniffi::export]
@@ -120,6 +123,9 @@ impl RelayEngine {
             rate: Mutex::new(HashMap::new()),
             event_queue: Mutex::new(EngineEvents::default()),
             pow_difficulty: AtomicU32::new(POW_DIFFICULTY_BITS),
+            relay_enabled: AtomicBool::new(true),
+            ack_enabled: AtomicBool::new(true),
+            broadcast_visible: AtomicBool::new(true),
         });
         engine.db.cleanup(now_ms(), SEEN_RETENTION_MS)?;
         Ok(engine)
@@ -171,6 +177,45 @@ impl RelayEngine {
 
     pub fn fingerprint(&self) -> Result<String> {
         Ok(self.require_identity()?.fingerprint())
+    }
+
+    pub fn set_relay_enabled(&self, enabled: bool) {
+        self.relay_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn set_ack_enabled(&self, enabled: bool) {
+        self.ack_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn set_broadcast_visible(&self, visible: bool) {
+        self.broadcast_visible.store(visible, Ordering::Relaxed);
+    }
+
+    pub fn regenerate_identity(&self, nickname: String) -> Result<IdentityInfo> {
+        let nickname = normalize_nickname(&nickname)?;
+        let identity = Arc::new(Identity::generate(&nickname)?);
+        self.db.save_identity(&identity)?;
+        let info = identity.info();
+        *self.identity.write() = Some(identity);
+        self.sessions.lock().clear();
+        self.pending_handshakes.lock().clear();
+        Ok(info)
+    }
+
+    pub fn clear_relay_pool(&self) -> Result<()> {
+        self.db.clear_relay_pool()
+    }
+
+    pub fn panic_wipe(&self) -> Result<()> {
+        self.db.wipe_all()?;
+        *self.identity.write() = None;
+        self.sessions.lock().clear();
+        self.pending_handshakes.lock().clear();
+        self.fragments.lock().clear();
+        self.pending_frames.lock().clear();
+        self.bloom.lock().clear();
+        *self.event_queue.lock() = EngineEvents::default();
+        Ok(())
     }
 
     /// Verify a scanned QR identity (< 4 KiB) and persist it as a trusted
@@ -1020,10 +1065,15 @@ impl RelayEngine {
         ttl: u8,
     ) -> Result<MeshPacket> {
         let me = self.require_identity()?;
+        let sender_name = if self.broadcast_visible.load(Ordering::Relaxed) {
+            me.nickname.clone()
+        } else {
+            "Аноним".to_string()
+        };
         let envelope = Envelope {
             version: PROTOCOL_VERSION,
             sender_id: me.user_id(),
-            sender_name: me.nickname.clone(),
+            sender_name,
             message_id: message_id.to_string(),
             chat_id: chat_id.to_string(),
             timestamp_ms: now_ms(),
@@ -1328,6 +1378,9 @@ impl RelayEngine {
     }
 
     fn store_relay(&self, packet: &MeshPacket, ttl: u8) -> Result<()> {
+        if !self.relay_enabled.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let mut relayed = packet.clone();
         relayed.ttl = ttl;
         let bytes = relayed.encode()?;
@@ -1696,6 +1749,14 @@ impl RelayEngine {
     }
 
     fn send_ack(&self, contact: &Contact, chat_id: &str, message_id: &str) -> Result<()> {
+        if !self.ack_enabled.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.send_ack_with(contact, chat_id, message_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_ack_with(&self, contact: &Contact, chat_id: &str, message_id: &str) -> Result<()> {
         let body = EnvelopeBody::Ack {
             ack_for_message_id: message_id.to_string(),
         };
