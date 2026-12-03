@@ -1,0 +1,40 @@
+name: Ошибка
+description: Что-то работает не так
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Не прикладывайте ключи, keystore и личную переписку.
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло
+      description: Фактическое поведение и ожидаемое.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия Relay
+      placeholder: 1.0.0 (versionCode 1)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Устройство и Android
+      placeholder: Pixel 8, Android 15
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи
+      description: Только очищенные от персональных данных фрагменты logcat.
+      render: text

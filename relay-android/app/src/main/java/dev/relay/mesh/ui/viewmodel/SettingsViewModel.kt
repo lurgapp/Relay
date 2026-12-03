@@ -1,0 +1,103 @@
+package dev.relay.mesh.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.relay.mesh.BuildConfig
+import dev.relay.mesh.RelayRuntime
+import dev.relay.mesh.update.UpdateManifest
+import dev.relay.mesh.update.UpdateNotifications
+import dev.relay.mesh.update.UpdateRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+
+class SettingsViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = UpdateRepository()
+
+    private val _checking = MutableStateFlow(false)
+    val checking: StateFlow<Boolean> = _checking.asStateFlow()
+    private val _manifest = MutableStateFlow<UpdateManifest?>(null)
+    val manifest: StateFlow<UpdateManifest?> = _manifest.asStateFlow()
+    private val _downloaded = MutableStateFlow<File?>(null)
+    val downloaded: StateFlow<File?> = _downloaded.asStateFlow()
+    private val _progress = repository.progress
+    val progress: StateFlow<Float?> = _progress
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+    private val _notifications = MutableStateFlow(UpdateNotifications.enabled(application))
+    val notifications: StateFlow<Boolean> = _notifications.asStateFlow()
+
+    val currentVersion: String = BuildConfig.VERSION_NAME
+    val currentVersionCode: Int = BuildConfig.VERSION_CODE
+    val githubUrl: String = BuildConfig.GITHUB_URL
+    val websiteUrl: String = BuildConfig.WEBSITE_URL
+
+    init {
+        checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (_checking.value) return
+        viewModelScope.launch {
+            _checking.value = true
+            if (manual) _message.value = null
+            runCatching { repository.fetch() }
+                .onSuccess { update ->
+                    if (update.versionCode > BuildConfig.VERSION_CODE) {
+                        _manifest.value = update
+                        _message.value = "Доступна версия ${update.versionName}"
+                    } else {
+                        _manifest.value = null
+                        if (manual) _message.value = "У вас последняя версия Relay"
+                    }
+                }
+                .onFailure {
+                    if (manual) _message.value = it.message ?: "Не удалось проверить обновления"
+                }
+            _checking.value = false
+        }
+    }
+
+    fun downloadAndInstall() {
+        val update = _manifest.value ?: return
+        if (_progress.value != null) return
+        viewModelScope.launch {
+            _message.value = "Скачиваем ${update.versionName}…"
+            runCatching { repository.download(getApplication(), update) }
+                .onSuccess { file ->
+                    _downloaded.value = file
+                    _message.value = "APK проверен по SHA-256"
+                    install(file)
+                }
+                .onFailure { _message.value = it.message ?: "Загрузка не удалась" }
+        }
+    }
+
+    fun installDownloaded() {
+        _downloaded.value?.let(::install)
+    }
+
+    private fun install(file: File) {
+        runCatching { repository.install(getApplication(), file) }
+            .onSuccess { result ->
+                _message.value = if (result == UpdateRepository.InstallResult.NeedsPermission) {
+                    "Разрешите установку из этого приложения и нажмите «Установить» снова"
+                } else {
+                    "Открыт системный установщик"
+                }
+            }
+            .onFailure { _message.value = it.message ?: "Не удалось открыть установщик" }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        UpdateNotifications.setEnabled(getApplication(), enabled)
+        _notifications.value = enabled
+    }
+
+    fun clearMessage() {
+        _message.value = null
+    }
+}

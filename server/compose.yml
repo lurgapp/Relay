@@ -1,0 +1,26 @@
+services:
+  relay-update-push:
+    image: relay-update-push:1.0.0
+    build: .
+    container_name: relay-update-push
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    cpus: "0.25"
+    pids_limit: 64
+    environment:
+      PORT: "8080"
+      UPDATE_FILE: /srv/releases/relay-update.json
+    volumes:
+      - /opt/lurg/releases:/srv/releases:ro
+    networks:
+      - lurg_default
+    expose: ["8080"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  lurg_default:
+    external: true

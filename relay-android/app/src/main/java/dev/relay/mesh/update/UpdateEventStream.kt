@@ -1,0 +1,70 @@
+package dev.relay.mesh.update
+
+import android.content.Context
+import dev.relay.mesh.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * SSE fallback for push-less Android. The foreground mesh service keeps this
+ * stream open while it is alive; WorkManager remains the fallback when the OS
+ * freezes the service.
+ */
+object UpdateEventStream {
+    suspend fun run(context: Context) {
+        var backoff = 5_000L
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            try {
+                val manifest = connectAndRead(context)
+                if (manifest != null && manifest.versionCode > BuildConfig.VERSION_CODE) {
+                    UpdateNotifications.notifyAvailable(context, manifest)
+                }
+                backoff = 5_000L
+            } catch (_: Exception) {
+                backoff = (backoff * 2).coerceAtMost(120_000L)
+            }
+            delay(backoff)
+        }
+    }
+
+    private suspend fun connectAndRead(context: Context): UpdateManifest? = withContext(Dispatchers.IO) {
+        val eventsUrl = BuildConfig.UPDATE_MANIFEST_URL.removeSuffix("/update.json") + "/events"
+        val connection = (URL(eventsUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 90_000
+            requestMethod = "GET"
+            setRequestProperty("Accept", "text/event-stream")
+            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("User-Agent", "Relay/${BuildConfig.VERSION_NAME} (Android)")
+        }
+        try {
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
+            var data = StringBuilder()
+            val reader = connection.inputStream.bufferedReader()
+            while (!reader.ready()) {
+                delay(100)
+            }
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) {
+                    if (data.isNotEmpty()) {
+                        val manifest = runCatching { UpdateManifest.parse(data.toString()) }.getOrNull()
+                        if (manifest != null && manifest.versionCode > BuildConfig.VERSION_CODE) {
+                            return@withContext manifest
+                        }
+                        data = StringBuilder()
+                    }
+                } else if (line.startsWith("data:")) {
+                    data.append(line.removePrefix("data:").trim())
+                }
+            }
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+}

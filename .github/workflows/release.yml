@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install Android NDK
+        run: sdkmanager "ndk;26.1.10909125"
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build native libraries and bindings
+        run: |
+          NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
+          ANDROID_NDK_HOME="$NDK" ./scripts/build-android.sh
+      - name: Decode signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELAY_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > relay-release.jks
+          cat > relay-android/keystore.properties <<PROPS
+          storeFile=$PWD/relay-release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          PROPS
+      - name: Build APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+        working-directory: relay-android
+      - name: Name artifact
+        id: artifact
+        run: |
+          APK="relay-android/app/build/outputs/apk/release/app-release.apk"
+          VERSION="$(sed -n 's/^\s*versionName = "\(.*\)"/\1/p' relay-android/app/build.gradle.kts | head -1)"
+          CODE="$(sed -n 's/^\s*versionCode = \([0-9]*\)/\1/p' relay-android/app/build.gradle.kts | head -1)"
+          test -n "$VERSION" && test -n "$CODE"
+          SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          NAME="relay-${CODE}-${SHA}.apk"
+          cp "$APK" "$NAME"
+          printf '%s  %s\n' "$SHA" "$NAME" > SHA256SUMS
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.artifact.outputs.name }}
+          SHA: ${{ steps.artifact.outputs.sha }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "$NAME" SHA256SUMS \
+            --title "Relay ${GITHUB_REF_NAME#v}" \
+            --notes-file CHANGELOG.md

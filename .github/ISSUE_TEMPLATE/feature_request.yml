@@ -1,0 +1,29 @@
+name: Идея
+description: Предложение для Relay
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Задача
+      description: Какую проблему решает идея?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      options:
+        - relay-core
+        - relay-android
+        - UI / UX
+        - сайт / релизы
+        - документация
+    validations:
+      required: true

@@ -1,0 +1,16 @@
+# Rust
+relay-core/target/
+# Android / Gradle
+relay-android/.gradle/
+relay-android/.kotlin/
+relay-android/app/build/
+relay-android/local.properties
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+# Signing material — never commit
+*.jks
+*.keystore
+relay-android/keystore.properties
+keystore.properties

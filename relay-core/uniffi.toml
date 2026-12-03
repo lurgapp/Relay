@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "dev.relay.mesh.core"
+cdylib_name = "relay_core"
+android = true
+generate_immutable_records = true

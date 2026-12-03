@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Relay</string>
+    <string name="notification_channel_name">Mesh-соединение</string>
+    <string name="notification_channel_description">Relay остаётся на связи с устройствами поблизости</string>
+    <string name="notification_title">Relay активен</string>
+    <string name="notification_text">Узлов рядом: %1$d</string>
+</resources>

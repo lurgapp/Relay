@@ -1,0 +1,286 @@
+package dev.relay.mesh.data
+
+import android.content.Context
+import dev.relay.mesh.core.ChatSummary
+import dev.relay.mesh.core.Contact
+import dev.relay.mesh.core.DeliveryReceipt
+import dev.relay.mesh.core.EngineEvents
+import dev.relay.mesh.core.IdentityInfo
+import dev.relay.mesh.core.MediaProgress
+import dev.relay.mesh.core.MediaType
+import dev.relay.mesh.core.Message
+import dev.relay.mesh.core.MessageStatus
+import dev.relay.mesh.core.OutboundPacket
+import dev.relay.mesh.core.RelayEngine
+import dev.relay.mesh.core.RelayStats
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import java.io.File
+
+/**
+ * All Rust FFI calls are serialized on a single IO-limited dispatcher. This
+ * keeps the engine's internal invariants deterministic and guarantees that the
+ * main thread never touches UniFFI.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class RelayRepository(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ffi = Dispatchers.IO.limitedParallelism(1)
+    private val initLock = Mutex()
+
+    @Volatile
+    private var engine: RelayEngine? = null
+
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+
+    private val _identity = MutableStateFlow<IdentityInfo?>(null)
+    val identity: StateFlow<IdentityInfo?> = _identity.asStateFlow()
+
+    private val _chats = MutableStateFlow<List<ChatSummary>>(emptyList())
+    val chats: StateFlow<List<ChatSummary>> = _chats.asStateFlow()
+
+    private val _contacts = MutableStateFlow<List<Contact>>(emptyList())
+    val contacts: StateFlow<List<Contact>> = _contacts.asStateFlow()
+
+    private val _messages = MutableStateFlow<Map<String, List<Message>>>(emptyMap())
+    val messages: StateFlow<Map<String, List<Message>>> = _messages.asStateFlow()
+
+    private val _events = MutableSharedFlow<EngineEvents>(extraBufferCapacity = 64)
+    val events: SharedFlow<EngineEvents> = _events.asSharedFlow()
+
+    private val _stats = MutableStateFlow<RelayStats?>(null)
+    val stats: StateFlow<RelayStats?> = _stats.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    init {
+        scope.launch {
+            initLock.withLock {
+                if (engine != null) return@withLock
+                val base = File(context.filesDir, "relay").apply { mkdirs() }
+                val media = File(base, "media").apply { mkdirs() }
+                withContext(ffi) {
+                    val created = RelayEngine(
+                        File(base, "relay.sqlite").absolutePath,
+                        media.absolutePath,
+                    )
+                    engine = created
+                    _identity.value = created.getIdentity()
+                    refreshChatsLocked()
+                    _contacts.value = created.listContacts()
+                    _stats.value = created.getStats()
+                }
+                _ready.value = true
+            }
+        }
+    }
+
+    private suspend fun <T> onEngine(block: (RelayEngine) -> T): T = withContext(ffi) {
+        val current = engine ?: throw IllegalStateException("Relay core is still starting")
+        block(current)
+    }
+
+    suspend fun initIdentity(nickname: String): IdentityInfo {
+        val info = onEngine { it.initIdentity(nickname) }
+        _identity.value = info
+        refreshChats()
+        return info
+    }
+
+    suspend fun updateNickname(nickname: String): IdentityInfo {
+        val info = onEngine { it.updateNickname(nickname) }
+        _identity.value = info
+        refreshChats()
+        return info
+    }
+
+    suspend fun qrPayload(): String = onEngine { it.qrPayload() }
+
+    suspend fun addContact(qrPayload: String): Contact {
+        val contact = onEngine { it.addContactFromQr(qrPayload) }
+        refreshChats()
+        _contacts.value = onEngine { it.listContacts() }
+        return contact
+    }
+
+    suspend fun refreshChats() {
+        withContext(ffi) { refreshChatsLocked() }
+    }
+
+    private fun refreshChatsLocked() {
+        val current = engine ?: return
+        _chats.value = current.listChats()
+        _stats.value = current.getStats()
+    }
+
+    suspend fun loadMessages(chatId: String, limit: UInt = 80u) {
+        val page = onEngine { it.getMessages(chatId, limit, null) }
+        _messages.value = _messages.value.toMutableMap().apply {
+            this[chatId] = page
+        }
+    }
+
+    suspend fun markChatRead(chatId: String) {
+        onEngine { it.markChatRead(chatId) }
+        withContext(ffi) { refreshChatsLocked() }
+    }
+
+    suspend fun sendText(chatId: String, text: String, replyTo: String?): Message {
+        val message = onEngine { it.sendTextMessage(chatId, text, replyTo) }
+        mergeMessages(listOf(message))
+        refreshChats()
+        return message
+    }
+
+    suspend fun sendMedia(chatId: String, path: String, type: MediaType, chunkSize: UInt = 4096u): Message {
+        val message = onEngine { it.sendMediaMessageChunked(chatId, path, type, chunkSize) }
+        mergeMessages(listOf(message))
+        refreshChats()
+        return message
+    }
+
+    suspend fun popOutbound(maxMtu: UInt, limit: UInt): List<OutboundPacket> {
+        if (!ready.value) return emptyList()
+        val packets = onEngine { it.popOutboundPackets(maxMtu, limit) }
+        if (packets.isNotEmpty()) collectEventsLocked()
+        return packets
+    }
+
+    suspend fun onInbound(peerId: String, bytes: ByteArray) {
+        if (!ready.value) return
+        val events = onEngine { it.onBytesReceived(peerId, bytes) }
+        applyEvents(events)
+    }
+
+    suspend fun onLinkUp(peerId: String) {
+        if (!ready.value) return
+        runCatching { onEngine { it.onLinkUp(peerId) } }
+    }
+
+    suspend fun collectEvents() {
+        if (!ready.value) return
+        collectEventsLocked()
+    }
+
+    private suspend fun collectEventsLocked() {
+        val events = onEngine { it.drainEvents() }
+        applyEvents(events)
+    }
+
+    private suspend fun applyEvents(events: EngineEvents) {
+        if (events.messages.isNotEmpty()) mergeMessages(events.messages)
+        if (events.receipts.isNotEmpty()) applyReceipts(events.receipts)
+        if (events.mediaProgress.isNotEmpty()) applyMediaProgress(events.mediaProgress)
+        if (events.messages.isNotEmpty() || events.receipts.isNotEmpty() || events.mediaProgress.isNotEmpty()) {
+            refreshChats()
+        }
+        if (events.warnings.isNotEmpty()) {
+            _lastError.value = events.warnings.lastOrNull()
+        }
+        _events.tryEmit(events)
+    }
+
+    private fun mergeMessages(incoming: List<Message>) {
+        if (incoming.isEmpty()) return
+        val next = _messages.value.toMutableMap()
+        val byChat = incoming.groupBy { it.chatId }
+        for ((chatId, additions) in byChat) {
+            val existing = next[chatId].orEmpty()
+            val merged = (existing + additions)
+                .associateBy { it.id }
+                .values
+                .sortedBy { it.timestampMs }
+            next[chatId] = merged
+        }
+        _messages.value = next
+    }
+
+    private fun applyReceipts(receipts: List<DeliveryReceipt>) {
+        val byId = receipts.associateBy { it.messageId }
+        val next = _messages.value.toMutableMap()
+        for ((chatId, list) in next) {
+            var changed = false
+            val updated = list.map { message ->
+                val receipt = byId[message.id]
+                if (receipt != null) {
+                    changed = true
+                    message.copy(
+                        status = receipt.status,
+                        deliveredAtMs = message.deliveredAtMs ?: receipt.timestampMs,
+                    )
+                } else {
+                    message
+                }
+            }
+            if (changed) next[chatId] = updated
+        }
+        _messages.value = next
+    }
+
+    private fun applyMediaProgress(progress: List<MediaProgress>) {
+        val byMessage = progress.associateBy { it.messageId }
+        val next = _messages.value.toMutableMap()
+        for ((chatId, list) in next) {
+            var changed = false
+            val updated = list.map { message ->
+                val item = byMessage[message.id]
+                val media = message.media
+                if (item != null && media != null) {
+                    changed = true
+                    message.copy(
+                        media = media.copy(
+                            receivedChunks = item.receivedChunks,
+                            totalChunks = item.totalChunks,
+                            complete = item.complete,
+                        ),
+                    )
+                } else {
+                    message
+                }
+            }
+            if (changed) next[chatId] = updated
+        }
+        _messages.value = next
+    }
+
+    suspend fun createGroup(title: String, memberIds: List<String>): ChatSummary {
+        val chat = onEngine { it.createGroup(title, memberIds) }
+        refreshChats()
+        return chat
+    }
+
+    suspend fun listStats(): RelayStats? = if (ready.value) {
+        onEngine { it.getStats() }.also { _stats.value = it }
+    } else {
+        null
+    }
+
+    suspend fun contacts(): List<Contact> = onEngine { it.listContacts() }.also { _contacts.value = it }
+
+    suspend fun refreshAll() {
+        if (!ready.value) return
+        val contactsNow = onEngine { it.listContacts() }
+        _contacts.value = contactsNow
+        withContext(ffi) { refreshChatsLocked() }
+    }
+
+    fun clearError() {
+        _lastError.value = null
+    }
+
+    fun scope(): CoroutineScope = scope
+}
