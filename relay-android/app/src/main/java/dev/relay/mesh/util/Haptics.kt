@@ -44,4 +44,28 @@ object Haptics {
         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         effect(view, VibrationEffect.EFFECT_CLICK)
     }
+
+    fun recordStart(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        effect(view, VibrationEffect.EFFECT_CLICK)
+    }
+
+    fun recordLock(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        effect(view, VibrationEffect.EFFECT_HEAVY_CLICK)
+    }
+
+    fun recordCancel(view: View) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+        } else {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        effect(view, VibrationEffect.EFFECT_TICK)
+    }
+
+    fun scrubTick(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        effect(view, VibrationEffect.EFFECT_TICK)
+    }
 }

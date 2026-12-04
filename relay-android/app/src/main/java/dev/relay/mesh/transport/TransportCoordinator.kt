@@ -15,12 +15,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Owns the radio pumps. BLE is the discovery/control plane and Wi-Fi Direct is
@@ -65,7 +66,6 @@ class TransportCoordinator(
     private var blePump: Job? = null
     private var wifiPump: Job? = null
     private var aggregator: Job? = null
-    private var fallbackJob: Job? = null
 
     suspend fun start() {
         if (_running.value) return
@@ -82,22 +82,6 @@ class TransportCoordinator(
         }
         blePump = scope.launch { bleLoop() }
         wifiPump = scope.launch { wifiLoop() }
-        // If text is waiting and no radio link is ready, promote the bulk plane
-        // instead of leaving the message queued behind a flaky GATT connection.
-        fallbackJob = scope.launch {
-            repository.stats.collectLatest { stats ->
-                val pending = (stats?.outboxPackets ?: 0uL) > 0uL
-                if (pending && ble.activeLinks.value == 0 && wifi.activeLinks.value == 0) {
-                    delay(2_000)
-                    if (ble.activeLinks.value == 0 &&
-                        wifi.activeLinks.value == 0 &&
-                        (repository.stats.value?.outboxPackets ?: 0uL) > 0uL
-                    ) {
-                        wifi.upgrade()
-                    }
-                }
-            }
-        }
     }
 
     suspend fun stop() {
@@ -105,8 +89,6 @@ class TransportCoordinator(
         aggregator?.cancel()
         blePump?.cancel()
         wifiPump?.cancel()
-        fallbackJob?.cancel()
-        fallbackJob = null
         ble.stop()
         wifi.stop()
         _peers.value = emptySet()
@@ -115,17 +97,15 @@ class TransportCoordinator(
     private suspend fun bleLoop() {
         while (scope.isActive && _running.value) {
             if (ble.activeLinks.value == 0) {
-                delay(2_500)
+                ble.activeLinks.first { it > 0 || !_running.value }
                 continue
             }
             val mtu = ble.frameMtu.value.coerceIn(64, 480)
             val packets = repository.popOutbound(mtu.toUInt(), 8u)
             if (packets.isEmpty()) {
-                delay(350)
+                // Sleep cleanly until new outbound data/ACK arrives instead of polling SQLite at 3 Hz.
+                withTimeoutOrNull(20_000) { repository.outboundSignal.first() }
             } else {
-                if (packets.any { it.kind == "MEDIA_CHUNK" || it.kind == "MEDIA_MANIFEST" }) {
-                    wifi.upgrade()
-                }
                 ble.send(packets)
             }
         }
@@ -134,12 +114,12 @@ class TransportCoordinator(
     private suspend fun wifiLoop() {
         while (scope.isActive && _running.value) {
             if (wifi.activeLinks.value == 0) {
-                delay(3_000)
+                wifi.activeLinks.first { it > 0 || !_running.value }
                 continue
             }
             val packets = repository.popOutbound(32_768u, 24u)
             if (packets.isEmpty()) {
-                delay(350)
+                withTimeoutOrNull(20_000) { repository.outboundSignal.first() }
             } else {
                 wifi.send(packets)
             }

@@ -819,7 +819,7 @@ private fun NetworkDiagnosticsSheet(
                     value = when {
                         !wifiRunning -> "выключен"
                         wifiConnected -> "подключено • ${linkLabel(wifiLinks)}"
-                        else -> "поиск • ${linkLabel(wifiLinks)}"
+                        else -> "ожидание • ${linkLabel(wifiLinks)}"
                     },
                     accent = wifiRunning,
                 )

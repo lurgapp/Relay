@@ -22,6 +22,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,26 +36,29 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import dev.relay.mesh.ui.screens.chat.ChatScreen
 import dev.relay.mesh.ui.screens.chats.ChatsScreen
 import dev.relay.mesh.ui.screens.onboarding.OnboardingScreen
@@ -131,8 +135,14 @@ private fun RelayRoot(requestedRoute: String?) {
 @Composable
 private fun MainNavigation(hasIdentity: Boolean, requestedRoute: String?) {
     val nav = rememberNavController()
+    var activeChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var closingChat by remember { mutableStateOf(false) }
     LaunchedEffect(requestedRoute) {
-        if (requestedRoute == "settings") nav.navigate("settings") { launchSingleTop = true }
+        if (requestedRoute == "settings") {
+            activeChatId = null
+            closingChat = false
+            nav.navigate("settings") { launchSingleTop = true }
+        }
     }
     NavHost(
         navController = nav,
@@ -150,26 +160,94 @@ private fun MainNavigation(hasIdentity: Boolean, requestedRoute: String?) {
             slideOutHorizontally(tween(320)) { it } + fadeOut(tween(200))
         },
     ) {
-        composable("chats") {
-            ChatsScreen(
-                onOpenChat = { chatId -> nav.navigate("chat/${Uri.encode(chatId)}") },
-                onOpenAdd = { nav.navigate("add") },
-                onOpenSettings = { nav.navigate("settings") },
-            )
-        }
-        composable(
-            route = "chat/{chatId}",
-            arguments = listOf(navArgument("chatId") { type = NavType.StringType }),
-        ) { entry ->
-            val chatId = Uri.decode(entry.arguments?.getString("chatId").orEmpty())
-            ChatScreen(chatId = chatId, onBack = { nav.popBackStack() })
+        composable("chats") { entry ->
+            val pendingChat by entry.savedStateHandle
+                .getStateFlow<String?>("pending_chat_id", null)
+                .collectAsStateWithLifecycle()
+            LaunchedEffect(pendingChat) {
+                val target = pendingChat ?: return@LaunchedEffect
+                entry.savedStateHandle["pending_chat_id"] = null
+                closingChat = false
+                activeChatId = target
+            }
+
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                var swipeProgress by remember(activeChatId) {
+                    mutableFloatStateOf(if (activeChatId == null) 1f else 0f)
+                }
+                val parallaxOffset = if (activeChatId != null) {
+                    -widthPx * 0.22f * (1f - swipeProgress)
+                } else {
+                    0f
+                }
+
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationX = parallaxOffset }
+                        .then(
+                            if (activeChatId != null && swipeProgress < 0.01f) {
+                                @OptIn(ExperimentalComposeUiApi::class)
+                                Modifier.semantics { invisibleToUser() }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    ChatsScreen(
+                        onOpenChat = { chatId ->
+                            closingChat = false
+                            activeChatId = chatId
+                        },
+                        onOpenAdd = { nav.navigate("add") },
+                        onOpenSettings = { nav.navigate("settings") },
+                    )
+                    if (activeChatId != null) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent().changes.forEach { it.consume() }
+                                        }
+                                    }
+                                },
+                        )
+                    }
+                }
+
+                activeChatId?.let { chatId ->
+                    val revealAlpha = 0.28f * (1f - swipeProgress).coerceIn(0f, 1f)
+                    if (revealAlpha > 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = revealAlpha)),
+                        )
+                    }
+                    key(chatId) {
+                        ChatScreen(
+                            chatId = chatId,
+                            closing = closingChat,
+                            onBack = {
+                                activeChatId = null
+                                closingChat = false
+                            },
+                            onRequestClose = { closingChat = true },
+                            onSwipeProgress = { swipeProgress = it },
+                        )
+                    }
+                }
+            }
         }
         composable("add") {
             AddContactScreen(
                 onClose = { nav.popBackStack() },
                 onContactAdded = { chatId ->
+                    nav.previousBackStackEntry?.savedStateHandle?.set("pending_chat_id", chatId)
                     nav.popBackStack()
-                    nav.navigate("chat/${Uri.encode(chatId)}") { launchSingleTop = true }
                 },
             )
         }

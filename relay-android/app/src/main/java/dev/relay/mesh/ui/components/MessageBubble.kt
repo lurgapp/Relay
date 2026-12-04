@@ -1,5 +1,6 @@
 package dev.relay.mesh.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -196,31 +199,46 @@ private fun ImageContent(message: Message, status: MessageStatus, onOpenMedia: (
     val view = LocalView.current
     val shape = RoundedCornerShape(14.dp)
     val path = media.filePath
-    val width = media.width?.toInt() ?: 0
-    val height = media.height?.toInt() ?: 0
     val totalChunks = media.totalChunks.toInt().coerceAtLeast(1)
     val receivedChunks = media.receivedChunks.toInt().coerceAtMost(totalChunks)
+    val exists = media.complete && path != null && File(path).exists()
+    val dimensions = remember(path, exists) {
+        if (exists && path != null) {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+        } else null
+    }
+    val width = dimensions?.first ?: (media.width?.toInt() ?: 0)
+    val height = dimensions?.second ?: (media.height?.toInt() ?: 0)
+    val targetHeight = if (width > 0 && height > 0) {
+        (280f * height / width).dp.coerceIn(140.dp, 360.dp)
+    } else {
+        220.dp
+    }
+
     Box(
         modifier = Modifier
-            .widthIn(min = 180.dp, max = 300.dp)
-            .height(if (width > 0 && height > 0) (300f * height / width).dp.coerceIn(140.dp, 380.dp) else 220.dp)
+            .widthIn(min = 180.dp, max = 280.dp)
+            .fillMaxWidth()
+            .height(targetHeight)
             .clip(shape)
-            .clickable(enabled = media.complete && path != null) {
+            .clickable(enabled = exists) {
                 Haptics.click(view)
                 onOpenMedia(message)
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (media.complete && path != null && File(path).exists()) {
+        if (exists && path != null) {
             AsyncImage(
                 model = File(path),
                 contentDescription = "Фото",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().height(300.dp),
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             Box(
-                Modifier.fillMaxWidth().height(220.dp).background(
+                Modifier.fillMaxSize().background(
                     Brush.linearGradient(listOf(Color(0xFF1A2B28), Color(0xFF0D1715))),
                 ),
                 contentAlignment = Alignment.Center,

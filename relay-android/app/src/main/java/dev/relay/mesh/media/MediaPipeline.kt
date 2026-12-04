@@ -13,14 +13,20 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 object MediaPipeline {
-    /** Downscale to at most 1024 px on the long edge and encode a WebP. */
-    fun compressImage(context: Context, uri: Uri, maxDimension: Int = 1024, quality: Int = 82): File {
+    /** Downscale to at most 960 px on the long edge and encode a WebP. */
+    fun compressImage(context: Context, uri: Uri, maxDimension: Int = 960, quality: Int = 78): File {
         val bitmap = decode(context, uri)
         val scaled = scale(bitmap, maxDimension)
         if (scaled !== bitmap) bitmap.recycle()
         val target = File(context.cacheDir, "relay_img_${UUID.randomUUID()}.webp")
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
         FileOutputStream(target).use { output ->
-            if (!scaled.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality, output)) {
+            if (!scaled.compress(format, quality, output)) {
                 throw IllegalStateException("WebP encoder rejected the image")
             }
         }

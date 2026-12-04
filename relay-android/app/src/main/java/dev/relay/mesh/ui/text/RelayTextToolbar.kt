@@ -148,6 +148,29 @@ class RelayTextToolbar(
     }
 }
 
+/** Wraps the selected fragment in a [TextFieldState] while preserving selection. */
+fun applyInlineFormat(
+    state: androidx.compose.foundation.text.input.TextFieldState,
+    format: InlineFormat,
+) {
+    val marker = when (format) {
+        InlineFormat.Bold -> "**"
+        InlineFormat.Italic -> "*"
+        InlineFormat.Mono -> "`"
+        InlineFormat.Spoiler -> "||"
+    }
+    state.edit {
+        val sel = selection
+        val start = sel.min.coerceIn(0, length)
+        val end = sel.max.coerceIn(start, length)
+        val selected = asCharSequence().subSequence(start, end).toString()
+        replace(start, end, "$marker$selected$marker")
+        val nextStart = start + marker.length
+        val nextEnd = end + marker.length
+        selection = if (start == end) TextRange(nextStart) else TextRange(nextStart, nextEnd)
+    }
+}
+
 /** Wraps the selected fragment, keeping the caret/selection over the same text. */
 fun applyInlineFormat(value: androidx.compose.ui.text.input.TextFieldValue, format: InlineFormat): androidx.compose.ui.text.input.TextFieldValue {
     val text = value.text

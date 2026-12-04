@@ -17,6 +17,7 @@ import dev.relay.mesh.core.RelayStats
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -70,6 +71,16 @@ class RelayRepository(private val context: Context) {
 
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val _outboundSignal = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val outboundSignal: SharedFlow<Unit> = _outboundSignal.asSharedFlow()
+
+    fun notifyOutbound() {
+        _outboundSignal.tryEmit(Unit)
+    }
 
     init {
         scope.launch {
@@ -171,6 +182,7 @@ class RelayRepository(private val context: Context) {
         val message = onEngine { it.sendTextMessage(chatId, text, replyTo) }
         mergeMessages(listOf(message))
         refreshChats()
+        notifyOutbound()
         return message
     }
 
@@ -178,6 +190,7 @@ class RelayRepository(private val context: Context) {
         val message = onEngine { it.sendMediaMessageChunked(chatId, path, type, chunkSize) }
         mergeMessages(listOf(message))
         refreshChats()
+        notifyOutbound()
         return message
     }
 
@@ -198,11 +211,13 @@ class RelayRepository(private val context: Context) {
         if (!ready.value) return
         val events = onEngine { it.onBytesReceived(peerId, bytes) }
         applyEvents(events)
+        notifyOutbound()
     }
 
     suspend fun onLinkUp(peerId: String) {
         if (!ready.value) return
         runCatching { onEngine { it.onLinkUp(peerId) } }
+        notifyOutbound()
     }
 
     suspend fun collectEvents() {

@@ -16,18 +16,20 @@ import java.net.URL
  */
 object UpdateEventStream {
     suspend fun run(context: Context) {
-        var backoff = 5_000L
+        var backoff = 30_000L
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            var clean = false
             try {
                 val manifest = connectAndRead(context)
                 if (manifest != null && manifest.versionCode > BuildConfig.VERSION_CODE) {
                     UpdateNotifications.notifyAvailable(context, manifest)
                 }
-                backoff = 5_000L
+                clean = true
+                backoff = 60_000L
             } catch (_: Exception) {
-                backoff = (backoff * 2).coerceAtMost(120_000L)
+                backoff = (backoff * 2).coerceAtMost(900_000L)
             }
-            delay(backoff)
+            delay(if (clean) 60_000L else backoff)
         }
     }
 

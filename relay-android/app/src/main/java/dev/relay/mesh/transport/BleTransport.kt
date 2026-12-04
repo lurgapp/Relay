@@ -20,10 +20,14 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.relay.mesh.core.OutboundPacket
@@ -105,11 +109,15 @@ class BleTransport(
     private val connectLock = Any()
     private val connectCooldowns = ConcurrentHashMap<String, ConnectBackoff>()
     private val addressToRoute = ConcurrentHashMap<String, String>()
+    private val peerFirstSeen = ConcurrentHashMap<String, Long>()
     private val peerLastSeen = ConcurrentHashMap<String, Long>()
 
     private var server: BluetoothGattServer? = null
     private val subscribers = ConcurrentHashMap<String, BluetoothDevice>()
+    private val cccdSubscribed = ConcurrentHashMap.newKeySet<String>()
+    private val pendingCccdJobs = ConcurrentHashMap<String, Job>()
     private val serverMtus = ConcurrentHashMap<String, Int>()
+    private val serverNotifyFailures = ConcurrentHashMap<String, Int>()
     private val serverNotifyQueue = ArrayDeque<PendingNotification>()
     @Volatile private var serverNotifying = false
     @Volatile private var serverNotifyAddress: String? = null
@@ -118,9 +126,20 @@ class BleTransport(
     private var localRouteId: ByteArray = ByteArray(8)
     private var scanning = false
     private var advertising = false
+    @Volatile private var interactive = true
     private var advertiseRetry: Job? = null
     private var pruneJob: Job? = null
     private var identityJob: Job? = null
+    private var scanDutyJob: Job? = null
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> applyPowerProfile(true)
+                Intent.ACTION_SCREEN_OFF -> applyPowerProfile(false)
+            }
+        }
+    }
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -132,8 +151,10 @@ class BleTransport(
 
             val routeHex = remoteId.joinToString("") { "%02x".format(it) }
             val address = result.device.address
+            val now = System.currentTimeMillis()
             addressToRoute[address] = routeHex
-            peerLastSeen[routeHex] = System.currentTimeMillis()
+            peerFirstSeen.putIfAbsent(routeHex, now)
+            peerLastSeen[routeHex] = now
             upsertPeer(
                 MeshPeer(
                     id = routeHex,
@@ -144,8 +165,14 @@ class BleTransport(
                 replaceAddress = address,
             )
 
-            // Deterministic central role. A smaller id dials a larger one.
-            if (!lexicographicallySmaller(localRouteId, remoteId)) return
+            // Prefer single-link deterministic central (smaller route id dials),
+            // but fall back to dialing after 6 s if no confirmed CCCD subscriber
+            // exists for this peer (covers zombie GATT handles / broken CCCD).
+            val isInitiator = lexicographicallySmaller(localRouteId, remoteId)
+            val hasConfirmedServer = cccdSubscribed.any { addressToRoute[it] == routeHex }
+            val fallbackAllowed = !hasConfirmedServer &&
+                now - (peerFirstSeen[routeHex] ?: now) >= 6_000L
+            if (!isInitiator && !fallbackAllowed) return
             synchronized(connectLock) {
                 if (clients.values.any { it.routeHex == routeHex && it.state != ClientState.CLOSED }) {
                     return
@@ -170,13 +197,15 @@ class BleTransport(
         if (!hasPermissions()) return
         if (_running.value) return
         localRouteId = routeId()
+        interactive = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        ContextCompat.registerReceiver(context, screenReceiver, screenFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
         startServer()
-        startScanning()
         _running.value = true
-        // Advertise once instead of stopping/restarting every 12 s: the old
-        // loop woke the CPU permanently and opened a discoverability gap each
-        // cycle. A failed start is retried with a long backoff.
-        startAdvertising()
+        applyPowerProfile(interactive)
         identityJob = scope.launch {
             repository.identity.collect {
                 if (!_running.value) return@collect
@@ -189,8 +218,8 @@ class BleTransport(
         }
         pruneJob = scope.launch {
             while (isActive && _running.value) {
-                delay(15_000)
-                pruneStalePeers()
+                delay(30_000)
+                if (_peers.value.isNotEmpty()) pruneStalePeers()
             }
         }
     }
@@ -198,6 +227,9 @@ class BleTransport(
     @SuppressLint("MissingPermission")
     override suspend fun stop() {
         _running.value = false
+        runCatching { context.unregisterReceiver(screenReceiver) }
+        scanDutyJob?.cancel()
+        scanDutyJob = null
         identityJob?.cancel()
         identityJob = null
         pruneJob?.cancel()
@@ -216,6 +248,7 @@ class BleTransport(
         clientWriteQueues.clear()
         connectCooldowns.clear()
         addressToRoute.clear()
+        peerFirstSeen.clear()
         peerLastSeen.clear()
         synchronized(serverNotifyQueue) {
             serverNotifyQueue.clear()
@@ -225,8 +258,12 @@ class BleTransport(
         runCatching { server?.clearServices() }
         runCatching { server?.close() }
         server = null
+        pendingCccdJobs.values.forEach { it.cancel() }
+        pendingCccdJobs.clear()
+        cccdSubscribed.clear()
         subscribers.clear()
         serverMtus.clear()
+        serverNotifyFailures.clear()
         _activeLinks.value = 0
         _peers.value = emptySet()
     }
@@ -286,8 +323,14 @@ class BleTransport(
             .addServiceUuid(ParcelUuid(SERVICE_UUID))
             .build()
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+            .setAdvertiseMode(
+                if (interactive) AdvertiseSettings.ADVERTISE_MODE_BALANCED
+                else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER,
+            )
+            .setTxPowerLevel(
+                if (interactive) AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM
+                else AdvertiseSettings.ADVERTISE_TX_POWER_LOW,
+            )
             .setConnectable(true)
             .setTimeout(0)
             .build()
@@ -300,6 +343,12 @@ class BleTransport(
         }
 
         override fun onStartFailure(errorCode: Int) {
+            if (errorCode == ADVERTISE_FAILED_ALREADY_STARTED) {
+                advertising = true
+                advertiseRetry?.cancel()
+                advertiseRetry = null
+                return
+            }
             Log.w(TAG, "BLE advertise failed: errorCode=$errorCode")
             advertising = false
             advertiseRetry?.cancel()
@@ -324,6 +373,33 @@ class BleTransport(
             Log.i(TAG, "BLE scan started")
         }.onFailure {
             Log.w(TAG, "BLE scan start failed", it)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun applyPowerProfile(isInteractive: Boolean) {
+        interactive = isInteractive
+        if (!_running.value) return
+        restartAdvertising()
+        scanDutyJob?.cancel()
+        scanDutyJob = null
+        if (isInteractive) {
+            startScanning()
+        } else {
+            // While screen is off, duty-cycle scanning to protect battery unless
+            // a peer disconnects or we periodically probe for new neighbours.
+            scanDutyJob = scope.launch {
+                while (isActive && _running.value && !interactive) {
+                    if (_activeLinks.value == 0) {
+                        startScanning()
+                        delay(5_000)
+                        if (!interactive) stopScanning()
+                    } else {
+                        stopScanning()
+                    }
+                    delay(35_000)
+                }
+            }
         }
     }
 
@@ -447,19 +523,24 @@ class BleTransport(
             val descriptor = characteristic.getDescriptor(CCCD_UUID)
             if (descriptor != null) {
                 session.state = ClientState.SUBSCRIBING
-                val queued = writeCccd(gatt, descriptor)
-                if (!queued) {
+                if (!writeCccd(gatt, descriptor)) {
                     scope.launch {
-                        delay(200)
-                        if (clients[address] === session && session.state == ClientState.SUBSCRIBING) {
-                            if (!writeCccd(gatt, descriptor)) {
-                                markClientReady(session)
+                        var subscribed = false
+                        for (attempt in 1..3) {
+                            delay(250L * attempt)
+                            if (clients[address] !== session || session.state != ClientState.SUBSCRIBING) return@launch
+                            if (writeCccd(gatt, descriptor)) {
+                                subscribed = true
+                                break
                             }
+                        }
+                        if (!subscribed && clients[address] === session && session.state == ClientState.SUBSCRIBING) {
+                            markClientReady(session)
                         }
                     }
                 }
                 scope.launch {
-                    delay(2_000)
+                    delay(2_500)
                     if (clients[address] === session && session.state == ClientState.SUBSCRIBING) {
                         markClientReady(session)
                     }
@@ -632,25 +713,89 @@ class BleTransport(
         server = gattServer
     }
 
+    @SuppressLint("MissingPermission")
+    private fun scheduleReverseClientFallback(device: BluetoothDevice) {
+        val address = device.address
+        if (cccdSubscribed.contains(address)) return
+        if (pendingCccdJobs.containsKey(address)) return
+        pendingCccdJobs[address] = scope.launch {
+            delay(2_500)
+            pendingCccdJobs.remove(address)
+            if (!_running.value || cccdSubscribed.contains(address)) return@launch
+            val routeHex = addressToRoute[address] ?: address
+            synchronized(connectLock) {
+                val alreadyActive = clients.values.any {
+                    (it.device.address == address || it.routeHex == routeHex) &&
+                        it.state != ClientState.CLOSED
+                }
+                if (alreadyActive) return@synchronized
+                val backoff = connectCooldowns[routeHex]
+                if (backoff != null && System.currentTimeMillis() < backoff.nextAttemptAtMs) {
+                    return@synchronized
+                }
+                Log.w(TAG, "Peer $address ($routeHex) wrote without CCCD; opening reverse GATT client")
+                connect(routeHex, device)
+            }
+        }
+    }
+
+    private fun activateServerSubscriber(device: BluetoothDevice) {
+        pendingCccdJobs.remove(device.address)?.cancel()
+        cccdSubscribed.add(device.address)
+        val routeHex = addressToRoute[device.address]
+        if (routeHex != null) {
+            clients.values
+                .filter { it.routeHex == routeHex || it.device.address == device.address }
+                .forEach { closeClientSession(it.device.address, recordFailure = false) }
+        }
+        val added = subscribers.putIfAbsent(device.address, device) == null
+        if (added) {
+            serverNotifyFailures.remove(device.address)
+            Log.i(TAG, "Server subscriber (CCCD) added: ${device.address} (total=${subscribers.size})")
+            publishMtu()
+            scope.launch { repository.onLinkUp(routeHex ?: device.address) }
+            if (_peers.value.none { it.kind == TransportKind.BLE }) {
+                val id = routeHex ?: device.address
+                upsertPeer(
+                    MeshPeer(
+                        id = id,
+                        label = "BLE ${id.take(6)}",
+                        kind = TransportKind.BLE,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun removeServerSubscriber(address: String) {
+        pendingCccdJobs.remove(address)?.cancel()
+        cccdSubscribed.remove(address)
+        subscribers.remove(address)
+        serverMtus.remove(address)
+        serverNotifyFailures.remove(address)
+        var kickDrain = false
+        synchronized(serverNotifyQueue) {
+            val iter = serverNotifyQueue.iterator()
+            while (iter.hasNext()) {
+                if (iter.next().address == address) iter.remove()
+            }
+            if (serverNotifying && serverNotifyAddress == address) {
+                serverNotifying = false
+                serverNotifyAddress = null
+                kickDrain = serverNotifyQueue.isNotEmpty()
+            }
+        }
+        publishMtu()
+        if (kickDrain) scope.launch { drainServerQueue() }
+    }
+
     private val serverCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                subscribers.remove(device.address)
-                serverMtus.remove(device.address)
-                var kickDrain = false
-                synchronized(serverNotifyQueue) {
-                    val iter = serverNotifyQueue.iterator()
-                    while (iter.hasNext()) {
-                        if (iter.next().address == device.address) iter.remove()
-                    }
-                    if (serverNotifying && serverNotifyAddress == device.address) {
-                        serverNotifying = false
-                        serverNotifyAddress = null
-                        kickDrain = serverNotifyQueue.isNotEmpty()
-                    }
-                }
-                publishMtu()
-                if (kickDrain) scope.launch { drainServerQueue() }
+            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                Log.i(TAG, "Server client connected: ${device.address}")
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                Log.i(TAG, "Server client disconnected: ${device.address}")
+                removeServerSubscriber(device.address)
             }
         }
 
@@ -670,24 +815,9 @@ class BleTransport(
         ) {
             if (descriptor.uuid == CCCD_UUID) {
                 if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
-                    subscribers[device.address] = device
-                    Log.i(TAG, "Server subscriber added: ${device.address} (total=${subscribers.size})")
-                    publishMtu()
-                    scope.launch { repository.onLinkUp(addressToRoute[device.address] ?: device.address) }
-                    if (_peers.value.none { it.kind == TransportKind.BLE }) {
-                        val routeId = addressToRoute[device.address]
-                        val id = routeId ?: device.address
-                        upsertPeer(
-                            MeshPeer(
-                                id = id,
-                                label = "BLE ${id.take(6)}",
-                                kind = TransportKind.BLE,
-                            ),
-                        )
-                    }
+                    activateServerSubscriber(device)
                 } else if (value.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)) {
-                    subscribers.remove(device.address)
-                    publishMtu()
+                    removeServerSubscriber(device.address)
                 }
             }
             if (responseNeeded) {
@@ -705,6 +835,15 @@ class BleTransport(
             value: ByteArray,
         ) {
             if (characteristic.uuid == FRAME_CHAR_UUID) {
+                if (!cccdSubscribed.contains(device.address)) {
+                    if (value.size > 20) {
+                        val inferred = (value.size + 3).coerceAtMost(MAX_ATT_MTU)
+                        if (inferred > (serverMtus[device.address] ?: 0)) {
+                            serverMtus[device.address] = inferred
+                        }
+                    }
+                    scheduleReverseClientFallback(device)
+                }
                 deliver(device.address, value)
             }
             if (responseNeeded) {
@@ -718,7 +857,22 @@ class BleTransport(
                 serverNotifying = false
                 serverNotifyAddress = null
             }
-            scope.launch { drainServerQueue() }
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                serverNotifyFailures.remove(device.address)
+            } else {
+                val fails = (serverNotifyFailures[device.address] ?: 0) + 1
+                serverNotifyFailures[device.address] = fails
+                if (fails >= 3) {
+                    Log.w(TAG, "Resetting subscriber ${device.address} after $fails notify failures")
+                    removeServerSubscriber(device.address)
+                    runCatching { server?.cancelConnection(device) }
+                    return
+                }
+            }
+            scope.launch {
+                delay(18)
+                drainServerQueue()
+            }
         }
     }
 
@@ -754,6 +908,7 @@ class BleTransport(
                 }
             }
             if (ok) {
+                serverNotifyFailures.remove(next.address)
                 val startedAt = serverNotifyStartedAtMs
                 scope.launch {
                     delay(2_000)
@@ -773,6 +928,13 @@ class BleTransport(
             synchronized(serverNotifyQueue) {
                 serverNotifying = false
                 serverNotifyAddress = null
+            }
+            val fails = (serverNotifyFailures[next.address] ?: 0) + 1
+            serverNotifyFailures[next.address] = fails
+            if (fails >= 3) {
+                Log.w(TAG, "Dropping unresponsive subscriber ${next.address} after $fails immediate notify errors")
+                removeServerSubscriber(next.address)
+                runCatching { server?.cancelConnection(next.device) }
             }
         }
     }
@@ -859,7 +1021,9 @@ class BleTransport(
             if (peer.id in activeRoutes) return@filter true
             if (subscribers.containsKey(peer.id)) return@filter true
             val seen = peerLastSeen[peer.id] ?: 0L
-            now - seen < 45_000L
+            val alive = now - seen < 45_000L
+            if (!alive) peerFirstSeen.remove(peer.id)
+            alive
         }.toSet()
         if (pruned.size != current.size) {
             _peers.value = pruned

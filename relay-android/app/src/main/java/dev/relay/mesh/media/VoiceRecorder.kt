@@ -139,7 +139,7 @@ class VoiceRecorder(private val context: Context) {
                 emitWaveform(pcm, read)
                 val ptsUs = totalSamples * 1_000_000L / SAMPLE_RATE
                 var queued = false
-                while (!queued) {
+                while (!queued && running) {
                     val index = codec.dequeueInputBuffer(5_000)
                     if (index >= 0) {
                         val input = codec.getInputBuffer(index) ?: break
@@ -150,27 +150,27 @@ class VoiceRecorder(private val context: Context) {
                         codec.queueInputBuffer(index, 0, read * 2, ptsUs, 0)
                         queued = true
                     } else {
-                        drain(codec, muxer, info, false) { track, started ->
-                            trackIndex = track
-                            muxerStarted = started
-                        }
+                        val res = drain(codec, muxer, info, trackIndex, muxerStarted, false)
+                        trackIndex = res.track
+                        muxerStarted = res.started
                     }
                 }
-                val result = drain(codec, muxer, info, false) { track, started ->
-                    trackIndex = track
-                    muxerStarted = started
-                }
-                if (result.track >= 0) trackIndex = result.track
-                if (result.started) muxerStarted = result.started
+                val res = drain(codec, muxer, info, trackIndex, muxerStarted, false)
+                trackIndex = res.track
+                muxerStarted = res.started
             }
             runCatching { record.stop() }
-            runCatching { codec.signalEndOfInputStream() }
-            val result = drain(codec, muxer, info, true) { track, started ->
-                trackIndex = track
-                muxerStarted = started
+            val eosIdx = codec.dequeueInputBuffer(10_000)
+            if (eosIdx >= 0) {
+                val ptsUs = totalSamples * 1_000_000L / SAMPLE_RATE
+                codec.queueInputBuffer(eosIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             }
-            if (result.track >= 0) trackIndex = result.track
-            if (result.started) muxerStarted = result.started
+            for (attempt in 0 until 20) {
+                val res = drain(codec, muxer, info, trackIndex, muxerStarted, true)
+                trackIndex = res.track
+                muxerStarted = res.started
+                if (res.eos) break
+            }
         } catch (_: Exception) {
             // A truncated note is deleted by stop()/cancel().
         } finally {
@@ -191,11 +191,12 @@ class VoiceRecorder(private val context: Context) {
         codec: MediaCodec,
         muxer: MediaMuxer,
         info: MediaCodec.BufferInfo,
+        currentTrack: Int,
+        currentStarted: Boolean,
         endOfStream: Boolean,
-        update: ((Int, Boolean) -> Unit),
     ): DrainResult {
-        var track = -1
-        var started = false
+        var track = currentTrack
+        var started = currentStarted
         var eos = false
         while (true) {
             when (val index = codec.dequeueOutputBuffer(info, if (endOfStream) 10_000 else 0)) {
@@ -205,13 +206,13 @@ class VoiceRecorder(private val context: Context) {
                         track = muxer.addTrack(codec.outputFormat)
                         muxer.start()
                         started = true
-                        update(track, true)
                     }
                 }
                 else -> {
                     if (index >= 0) {
                         val buffer: ByteBuffer? = codec.getOutputBuffer(index)
-                        if (info.size > 0 && started && buffer != null) {
+                        val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (info.size > 0 && !isConfig && started && track >= 0 && buffer != null) {
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
                             runCatching { muxer.writeSampleData(track, buffer, info) }

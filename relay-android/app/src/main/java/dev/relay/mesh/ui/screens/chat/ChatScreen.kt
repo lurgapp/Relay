@@ -8,13 +8,17 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -22,6 +26,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,8 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -46,18 +51,26 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -70,9 +83,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,11 +91,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -95,8 +113,8 @@ import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -131,7 +149,13 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 @Composable
-fun ChatScreen(chatId: String, onBack: () -> Unit) {
+fun ChatScreen(
+    chatId: String,
+    closing: Boolean = false,
+    onBack: () -> Unit,
+    onRequestClose: () -> Unit = onBack,
+    onSwipeProgress: (Float) -> Unit = {},
+) {
     val repository = RelayRuntime.repository
     val vm: ChatViewModel = viewModel(
         key = "chat-$chatId",
@@ -148,9 +172,10 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
     val chat by vm.chat.collectAsStateWithLifecycle()
     val replyTo by vm.replyTo.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
+    val vmError by vm.error.collectAsStateWithLifecycle()
     val nodeCount by RelayRuntime.coordinator.nodeCount.collectAsStateWithLifecycle()
-    var input by remember { mutableStateOf(TextFieldValue("")) }
-    var inputGeneration by remember { mutableIntStateOf(0) }
+    val inputState = rememberTextFieldState()
+    val inputFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     var showInfo by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Message?>(null) }
@@ -158,7 +183,15 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
     var recording by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf(false) }
     var cancelHint by remember { mutableFloatStateOf(0f) }
-    var amplitudes by remember { mutableStateOf(FloatArray(24) { 0.18f }) }
+    var lockHint by remember { mutableFloatStateOf(0f) }
+    var voiceLevel by remember { mutableFloatStateOf(0f) }
+    var amplitudes by remember { mutableStateOf(FloatArray(28) { 0.14f }) }
+
+    LaunchedEffect(vmError) {
+        val message = vmError ?: return@LaunchedEffect
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        vm.clearError()
+    }
 
     DisposableEffect(Unit) { onDispose { recorder.cancel() } }
     LaunchedEffect(recording) {
@@ -166,11 +199,13 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
     }
     LaunchedEffect(recording) {
         recorder.waveform.collect { wave ->
-            val stride = (wave.size / 24).coerceAtLeast(1)
-            amplitudes = FloatArray(24) { index ->
+            val stride = (wave.size / 28).coerceAtLeast(1)
+            val next = FloatArray(28) { index ->
                 val sample = wave.getOrElse(index * stride) { 0f }
-                (abs(sample) * 1.5f + 0.12f).coerceIn(0.08f, 1f)
+                (abs(sample) * 1.6f + 0.1f).coerceIn(0.08f, 1f)
             }
+            amplitudes = next
+            voiceLevel = next.average().toFloat().coerceIn(0f, 1f)
         }
     }
     LaunchedEffect(Unit) {
@@ -203,6 +238,11 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
     }
 
     fun startRecording() {
+        if (chat?.kind == ChatKind.BROADCAST) {
+            Haptics.recordCancel(view)
+            Toast.makeText(context, "Голосовые доступны только в личных и групповых чатах", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
@@ -211,7 +251,9 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
             recording = true
             locked = false
             cancelHint = 0f
-            Haptics.tick(view)
+            lockHint = 0f
+            voiceLevel = 0f
+            Haptics.recordStart(view)
         }
     }
 
@@ -219,42 +261,71 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
         if (!recording) return
         recording = false
         locked = false
-        val file = if (cancelled) { recorder.cancel(); null } else recorder.stop()
-        if (file != null) {
-            Haptics.confirm(view)
-            vm.sendMedia(file.absolutePath, MediaType.VOICE)
+        cancelHint = 0f
+        lockHint = 0f
+        voiceLevel = 0f
+        scope.launch {
+            if (cancelled) {
+                withContext(Dispatchers.IO) { recorder.cancel() }
+                Haptics.recordCancel(view)
+            } else {
+                val file = withContext(Dispatchers.IO) { recorder.stop() }
+                if (file != null) {
+                    Haptics.confirm(view)
+                    vm.sendMedia(file.absolutePath, MediaType.VOICE)
+                } else {
+                    Haptics.recordCancel(view)
+                    Toast.makeText(context, "Удерживайте микрофон для записи ГС", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
     val currentStart by rememberUpdatedState(::startRecording)
     val currentFinish by rememberUpdatedState(::finishRecording)
-    val micGesture = remember(view) {
+    val micGesture = remember(view, recorder) {
         Modifier.pointerInput(Unit) {
+            val cancelThresholdPx = 92.dp.toPx()
+            val lockThresholdPx = 76.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 currentStart()
-                if (!recording) return@awaitEachGesture
+                if (!recorder.active.value) return@awaitEachGesture
                 var dx = 0f
                 var dy = 0f
+                var lockedInGesture = false
+                var cancelVibrated = false
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     dx = change.position.x - down.position.x
                     dy = change.position.y - down.position.y
-                    cancelHint = (-dx / 360f).coerceIn(0f, 1f)
+                    val nextCancel = (-dx / cancelThresholdPx).coerceIn(0f, 1f)
+                    cancelHint = nextCancel
+                    lockHint = if (dx > -cancelThresholdPx * 0.55f) {
+                        (-dy / lockThresholdPx).coerceIn(0f, 1f)
+                    } else 0f
+                    if (nextCancel >= 0.85f && !cancelVibrated) {
+                        cancelVibrated = true
+                        Haptics.scrubTick(view)
+                    } else if (nextCancel < 0.7f) {
+                        cancelVibrated = false
+                    }
                     if (change.pressed) {
                         change.consume()
-                        if (!locked && dy < -190f && dx > -240f) {
+                        if (!lockedInGesture && dy < -lockThresholdPx && dx > -cancelThresholdPx * 0.55f) {
+                            lockedInGesture = true
                             locked = true
-                            Haptics.heavy(view)
+                            Haptics.recordLock(view)
                             cancelHint = 0f
+                            lockHint = 0f
                         }
                     } else {
                         change.consume()
                         break
                     }
                 }
-                if (!locked) currentFinish(dx < -240f)
+                if (!lockedInGesture) currentFinish(dx < -cancelThresholdPx * 0.85f)
             }
         }
     }
@@ -264,17 +335,37 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
         focus.clearFocus(force = true)
     }
 
+    val sendCurrentText = {
+        val body = inputState.text.toString()
+        if (body.isNotBlank()) {
+            val keepImeOpen = imeVisible
+            Haptics.click(view)
+            vm.sendText(body)
+            inputState.clearText()
+            if (keepImeOpen) {
+                inputFocus.requestFocus()
+                keyboard?.show()
+            }
+        }
+    }
+
     SwipeBackToClose(
+        closing = closing,
         onBack = {
             hideKeyboard()
             onBack()
         },
         onSwipeStart = hideKeyboard,
+        onProgressChanged = onSwipeProgress,
+    ) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(colors.chatBackground),
     ) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(colors.chatBackground)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         ChatHeader(
@@ -282,7 +373,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
             peerCount = nodeCount,
             onBack = {
                 hideKeyboard()
-                onBack()
+                onRequestClose()
             },
             onInfo = { showInfo = true },
         )
@@ -334,47 +425,45 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
             }
         }
 
-        AnimatedVisibility(
-            visible = recording,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
-        ) {
-            RecordingPanel(
-                elapsed = recorder.elapsedMs.collectAsStateWithLifecycle().value,
-                amplitudes = amplitudes,
-                locked = locked,
-                cancelProgress = cancelHint,
-                onStop = { finishRecording(false) },
-            )
-        }
         AnimatedVisibility(visible = replyTo != null && !recording) {
             replyTo?.let { ReplyBar(message = it, onCancel = { vm.setReply(null) }) }
         }
+        val elapsedMs by recorder.elapsedMs.collectAsStateWithLifecycle()
         Composer(
-            value = input,
-            generation = inputGeneration,
-            onValueChange = { input = it },
+            inputState = inputState,
+            inputFocus = inputFocus,
+            allowMedia = chat?.kind != ChatKind.BROADCAST,
             onPickPhoto = {
-                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                if (chat?.kind == ChatKind.BROADCAST) {
+                    Haptics.recordCancel(view)
+                    Toast.makeText(context, "Фото доступны только в личных и групповых чатах", Toast.LENGTH_SHORT).show()
+                } else {
+                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
             },
             recording = recording,
             locked = locked,
-            onSend = {
-                val body = input.text
-                if (body.isNotBlank()) {
-                    Haptics.click(view)
-                    vm.sendText(body)
-                    // Flush the IME composition with the field, otherwise some
-                    // keyboards restore the sent fragment one frame later.
-                    input = TextFieldValue("")
-                    focus.clearFocus(force = true)
-                    inputGeneration += 1
-                }
-            },
-            onStopRecording = { finishRecording(false) },
+            elapsedMs = elapsedMs,
+            amplitudes = amplitudes,
+            cancelProgress = cancelHint,
+            onSend = sendCurrentText,
+            onCancelRecording = { finishRecording(true) },
+            onSendRecording = { finishRecording(false) },
             micModifier = micGesture,
             modifier = Modifier.hideKeyboardOnSwipeDown(imeVisible, hideKeyboard),
         )
+    }
+    if (recording && !locked) {
+        FloatingVoiceRecorderOverlay(
+            voiceLevel = voiceLevel,
+            lockProgress = lockHint,
+            cancelProgress = cancelHint,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(end = 6.dp, bottom = 6.dp),
+        )
+    }
     }
     }
 
@@ -407,19 +496,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
     preview?.let { message ->
         val path = message.media?.filePath
         if (path != null) {
-            Dialog(onDismissRequest = { preview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.97f)).clickable { preview = null }, contentAlignment = Alignment.Center) {
-                    coil.compose.AsyncImage(
-                        model = java.io.File(path),
-                        contentDescription = "Фото",
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().padding(12.dp),
-                    )
-                    IconButton(onClick = { preview = null }, modifier = Modifier.align(Alignment.TopEnd).padding(20.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White)
-                    }
-                }
-            }
+            PhotoViewerDialog(path = path, onDismiss = { preview = null })
         }
     }
 }
@@ -574,34 +651,42 @@ private fun DatePill() {
 
 @Composable
 private fun Composer(
-    value: TextFieldValue,
-    generation: Int,
-    onValueChange: (TextFieldValue) -> Unit,
+    inputState: TextFieldState,
+    inputFocus: FocusRequester,
+    allowMedia: Boolean,
     onPickPhoto: () -> Unit,
     recording: Boolean,
     locked: Boolean,
+    elapsedMs: Long,
+    amplitudes: FloatArray,
+    cancelProgress: Float,
     onSend: () -> Unit,
-    onStopRecording: () -> Unit,
+    onCancelRecording: () -> Unit,
+    onSendRecording: () -> Unit,
     micModifier: Modifier,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
     val view = LocalView.current
-    val currentValue by rememberUpdatedState(value)
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val toolbar = remember(view) {
+    val toolbar = remember(view, inputState) {
         RelayTextToolbar(
             view = view,
-            selection = { currentValue.selection },
-            onFormat = { format ->
-                currentOnValueChange(applyInlineFormat(currentValue, format))
-            },
+            selection = { inputState.selection },
+            onFormat = { format -> applyInlineFormat(inputState, format) },
         )
     }
     DisposableEffect(toolbar) { onDispose { toolbar.hide() } }
 
-    val showSend = !recording && value.text.isNotBlank()
+    val showSend = !recording && inputState.text.isNotBlank()
     val pillShape = RoundedCornerShape(24.dp)
+
+    val recPulse = rememberInfiniteTransition(label = "rec-dot-pulse")
+    val recDotAlpha by recPulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+        label = "rec-dot-alpha",
+    )
 
     Row(
         modifier
@@ -620,84 +705,154 @@ private fun Composer(
                 .padding(2.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            IconButton(
-                onClick = { Haptics.click(view); onPickPhoto() },
-                modifier = Modifier.size(38.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.AttachFile,
-                    contentDescription = "Прикрепить сжатое фото",
-                    tint = colors.muted,
-                    modifier = Modifier.size(20.dp),
-                )
+            if (recording && locked) {
+                IconButton(
+                    onClick = onCancelRecording,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = "Удалить голосовое",
+                        tint = colors.danger,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+            } else if (!recording) {
+                IconButton(
+                    onClick = { Haptics.click(view); onPickPhoto() },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .alpha(if (allowMedia) 1f else 0.45f)
+                        .focusProperties { canFocus = false },
+                ) {
+                    Icon(
+                        Icons.Rounded.AttachFile,
+                        contentDescription = "Прикрепить сжатое фото",
+                        tint = colors.muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
+
             if (recording) {
                 Row(
                     Modifier
                         .weight(1f)
-                        .padding(horizontal = 4.dp, vertical = 11.dp),
+                        .height(40.dp)
+                        .padding(horizontal = if (locked) 2.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(colors.danger))
+                    Box(
+                        Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(colors.danger.copy(alpha = recDotAlpha)),
+                    )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (locked) "Запись зафиксирована" else "Запись…",
-                        color = if (locked) colors.accent else colors.danger,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = formatDuration(elapsedMs),
+                        color = colors.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
                     )
+                    Spacer(Modifier.width(10.dp))
+                    if (locked) {
+                        Canvas(Modifier.weight(1f).height(24.dp)) {
+                            val step = size.width / amplitudes.size
+                            amplitudes.forEachIndexed { index, amplitude ->
+                                val h = (3.dp.toPx() + amplitude * (size.height - 4.dp.toPx())).coerceAtMost(size.height)
+                                val x = index * step + step / 2f
+                                drawLine(
+                                    color = colors.accent.copy(alpha = 0.9f),
+                                    start = Offset(x, size.height / 2f - h / 2f),
+                                    end = Offset(x, size.height / 2f + h / 2f),
+                                    strokeWidth = 2.2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .graphicsLayer {
+                                    translationX = -cancelProgress * 36.dp.toPx()
+                                    alpha = (1f - cancelProgress * 0.25f).coerceIn(0.45f, 1f)
+                                },
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ChevronLeft,
+                                    contentDescription = null,
+                                    tint = if (cancelProgress > 0.4f) colors.danger else colors.muted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = if (cancelProgress > 0.6f) "Отпустите для отмены" else "Влево — отмена",
+                                    color = if (cancelProgress > 0.4f) colors.danger else colors.muted,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 CompositionLocalProvider(LocalTextToolbar provides toolbar) {
-                    key(generation) {
-                        BasicTextField(
-                            value = value,
-                            onValueChange = onValueChange,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
-                            cursorBrush = SolidColor(colors.accent),
-                            maxLines = 6,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { onSend() }),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 3.dp, vertical = 10.dp),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (value.text.isEmpty()) {
-                                        Text(
-                                            "Сообщение…",
-                                            color = colors.muted,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                        )
-                                    }
-                                    inner()
+                    BasicTextField(
+                        state = inputState,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+                        cursorBrush = SolidColor(colors.accent),
+                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        onKeyboardAction = KeyboardActionHandler { _ -> onSend() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(inputFocus)
+                            .padding(horizontal = 3.dp, vertical = 10.dp),
+                        decorator = { inner ->
+                            Box {
+                                if (inputState.text.isEmpty()) {
+                                    Text(
+                                        "Сообщение…",
+                                        color = colors.muted,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
                                 }
-                            },
-                        )
-                    }
+                                inner()
+                            }
+                        },
+                    )
                 }
             }
 
             AnimatedContent(
-                targetState = showSend,
+                targetState = Pair(showSend, recording && locked),
                 transitionSpec = {
-                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.72f, animationSpec = tween(180))) togetherWith
-                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f, animationSpec = tween(120)))
+                    (fadeIn(tween(160)) + scaleIn(initialScale = 0.72f, animationSpec = tween(160))) togetherWith
+                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.72f, animationSpec = tween(110)))
                 },
                 contentAlignment = Alignment.Center,
                 label = "composer-action",
                 modifier = Modifier.padding(end = 1.dp, bottom = 1.dp).size(40.dp),
-            ) { sending ->
-                if (sending) {
+            ) { (sendingText, isLockedRec) ->
+                if (sendingText || isLockedRec) {
                     Box(
                         Modifier
                             .fillMaxSize()
                             .clip(CircleShape)
                             .background(colors.accent)
-                            .clickable(onClick = onSend),
+                            .focusProperties { canFocus = false }
+                            .clickable(onClick = if (isLockedRec) onSendRecording else onSend),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            Icons.Rounded.Send,
+                            if (isLockedRec) Icons.Rounded.ArrowUpward else Icons.Rounded.Send,
                             contentDescription = "Отправить",
                             tint = Color.White,
                             modifier = Modifier.size(19.dp),
@@ -708,15 +863,13 @@ private fun Composer(
                         Modifier
                             .fillMaxSize()
                             .clip(CircleShape)
-                            .background(if (recording) colors.danger else colors.accent)
-                            .then(
-                                if (locked) Modifier.clickable { Haptics.heavy(view); onStopRecording() }
-                                else micModifier,
-                            ),
+                            .background(colors.accent)
+                            .alpha(if (!recording && !allowMedia) 0.55f else 1f)
+                            .then(micModifier),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (locked) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            Icons.Rounded.Mic,
                             contentDescription = "Голосовое сообщение",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp),
@@ -729,44 +882,172 @@ private fun Composer(
 }
 
 @Composable
-private fun RecordingPanel(
-    elapsed: Long,
-    amplitudes: FloatArray,
-    locked: Boolean,
+private fun FloatingVoiceRecorderOverlay(
+    voiceLevel: Float,
+    lockProgress: Float,
     cancelProgress: Float,
-    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val view = LocalView.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(colors.surface)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val animatedLevel by animateFloatAsState(
+        targetValue = voiceLevel,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+        label = "voice-orb-level",
+    )
+    val orbScale = 1f + animatedLevel * 0.28f
+    val haloScale = 1.15f + animatedLevel * 0.55f
+    val orbColor = if (cancelProgress > 0.65f) colors.danger else colors.accent
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(colors.danger))
-        Spacer(Modifier.width(8.dp))
-        Text(formatDuration(elapsed), color = colors.text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.width(10.dp))
-        Canvas(Modifier.weight(1f).height(24.dp)) {
-            val step = size.width / amplitudes.size
-            amplitudes.forEachIndexed { index, amplitude ->
-                val h = (4.dp.toPx() + amplitude * (size.height - 4.dp.toPx())).coerceAtMost(size.height)
-                val x = index * step + step / 2f
-                drawLine(colors.accent.copy(alpha = 0.82f), Offset(x, size.height / 2 - h / 2), Offset(x, size.height / 2 + h / 2), 2.dp.toPx(), StrokeCap.Round)
+        val lockOffsetY by animateFloatAsState(
+            targetValue = (1f - lockProgress) * 6f,
+            animationSpec = spring(stiffness = 500f),
+            label = "lock-pill-y",
+        )
+        Column(
+            modifier = Modifier
+                .offset { IntOffset(0, lockOffsetY.toInt()) }
+                .alpha((1f - cancelProgress * 1.4f).coerceIn(0f, 1f))
+                .clip(RoundedCornerShape(999.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.cardLine, RoundedCornerShape(999.dp))
+                .padding(horizontal = 9.dp, vertical = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(
+                imageVector = if (lockProgress > 0.72f) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                contentDescription = "Фиксация записи",
+                tint = if (lockProgress > 0.4f) colors.accent else colors.text,
+                modifier = Modifier.size(18.dp),
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = null,
+                tint = colors.muted,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(96.dp)
+                .graphicsLayer {
+                    translationX = -cancelProgress * 26.dp.toPx()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .size(66.dp)
+                    .scale(haloScale)
+                    .clip(CircleShape)
+                    .background(orbColor.copy(alpha = 0.24f)),
+            )
+            Box(
+                Modifier
+                    .size(66.dp)
+                    .scale(orbScale)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(orbColor, orbColor.copy(alpha = 0.88f)),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Mic,
+                    contentDescription = "Идёт запись",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp),
+                )
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = if (locked) "Фиксация" else if (cancelProgress > 0.35f) "Отпустите — отмена" else "‹ влево · вверх ›",
-            color = if (cancelProgress > 0.35f) colors.danger else colors.muted,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.widthIn(max = 120.dp),
-        )
-        if (locked) {
-            IconButton(onClick = { Haptics.click(view); onStop() }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Rounded.Send, contentDescription = "Отправить", tint = colors.accent, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun PhotoViewerDialog(path: String, onDismiss: () -> Unit) {
+    val view = LocalView.current
+    var scale by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    var dragDismissY by remember { mutableFloatStateOf(0f) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val backdropAlpha = (0.97f * (1f - (abs(dragDismissY) / 550f).coerceIn(0f, 0.75f)))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = backdropAlpha))
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            Haptics.click(view)
+                            if (scale > 1.1f) {
+                                scale = 1f
+                                pan = Offset.Zero
+                            } else {
+                                scale = 2.4f
+                            }
+                        },
+                        onTap = {
+                            if (scale <= 1.05f) onDismiss()
+                        },
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, gesturePan, gestureZoom, _ ->
+                        val nextScale = (scale * gestureZoom).coerceIn(1f, 4f)
+                        scale = nextScale
+                        if (nextScale > 1.02f) {
+                            pan = Offset(
+                                (pan.x + gesturePan.x).coerceIn(-600f, 600f),
+                                (pan.y + gesturePan.y).coerceIn(-800f, 800f),
+                            )
+                            dragDismissY = 0f
+                        } else {
+                            pan = Offset.Zero
+                            dragDismissY += gesturePan.y
+                            if (abs(dragDismissY) > 220f) {
+                                onDismiss()
+                            }
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            coil.compose.AsyncImage(
+                model = java.io.File(path),
+                contentDescription = "Фото",
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = pan.x
+                        translationY = pan.y + dragDismissY
+                    },
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(16.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f)),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White)
             }
         }
     }

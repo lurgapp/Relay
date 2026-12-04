@@ -65,7 +65,7 @@ class WifiDirectTransport(
     private val outputsLock = Any()
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
-    private var discoveryJob: Job? = null
+    private var upgradeTimeoutJob: Job? = null
     private var connecting = AtomicBoolean(false)
     private var groupInfo: WifiP2pInfo? = null
     private val knownDevices = ConcurrentHashMap<String, WifiP2pDevice>()
@@ -109,18 +109,13 @@ class WifiDirectTransport(
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         _running.value = true
-        discover()
-        discoveryJob = scope.launch {
-            while (isActive && _running.value) {
-                delay(30_000)
-                if (groupInfo == null) discover()
-            }
-        }
     }
 
     override suspend fun stop() {
         _running.value = false
-        discoveryJob?.cancel()
+        upgradePending = false
+        upgradeTimeoutJob?.cancel()
+        upgradeTimeoutJob = null
         runCatching { context.unregisterReceiver(receiver) }
         runCatching { manager?.stopPeerDiscovery(channel, null) }
         runCatching { manager?.cancelConnect(channel, null) }
@@ -156,10 +151,19 @@ class WifiDirectTransport(
         }
     }
 
-    /** Called by BLE when a peer advertises a backlog of media chunks. */
+    /**
+     * Initiates an explicit Wi-Fi Direct group upgrade on user request.
+     * Avoid calling this unsolicited from background loops because Android
+     * displays a system consent dialog on the remote device.
+     */
     suspend fun upgrade() {
         if (!_running.value) return
         upgradePending = true
+        upgradeTimeoutJob?.cancel()
+        upgradeTimeoutJob = scope.launch {
+            delay(25_000)
+            upgradePending = false
+        }
         if (groupInfo?.groupFormed == true) {
             if (sockets.isEmpty()) connectToFirstPeer()
         } else {
@@ -190,6 +194,7 @@ class WifiDirectTransport(
                 knownDevices.clear()
                 list?.deviceList?.forEach { knownDevices[it.deviceAddress] = it }
                 if (upgradePending && groupInfo?.groupFormed != true && knownDevices.isNotEmpty()) {
+                    upgradePending = false
                     connectToFirstPeer()
                 }
             }
@@ -222,6 +227,7 @@ class WifiDirectTransport(
     }
 
     private fun onConnectionInfo(info: WifiP2pInfo?) {
+        upgradePending = false
         if (info == null || !info.groupFormed) {
             _connected.value = false
             closeAll()
