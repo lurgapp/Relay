@@ -15,7 +15,8 @@ test -s "$APK"
 SHA="$(sha256sum "$APK" | awk '{print $1}')"
 SIZE="$(stat -c%s "$APK")"
 "$BUILD_TOOLS/apksigner" verify "$APK" >/dev/null
-BADGING="$("$BUILD_TOOLS/aapt" dump badging "$APK" | head -1)"
+BADGING_ALL="$("$BUILD_TOOLS/aapt" dump badging "$APK")"
+BADGING="${BADGING_ALL%%$'\n'*}"
 CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
 NAME="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
 [[ "$CODE" == "$RELAY_VERSION_CODE" && "$NAME" == "$RELAY_VERSION_NAME" ]] || {
