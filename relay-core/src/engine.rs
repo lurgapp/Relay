@@ -2292,6 +2292,14 @@ mod tests {
         assert_eq!(sent.status, MessageStatus::Queued);
         exchange(&alice, &bob);
 
+        let bob_chats = bob.list_chats().unwrap();
+        assert!(
+            bob_chats
+                .iter()
+                .any(|chat| chat.id == contact.direct_chat_id && chat.title == "Alice"),
+            "a direct chat must appear on the scanned side as soon as the first message arrives"
+        );
+
         let bob_messages = bob
             .get_messages(contact.direct_chat_id.clone(), 50, None)
             .unwrap();

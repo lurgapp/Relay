@@ -183,7 +183,13 @@ class RelayRepository(private val context: Context) {
     suspend fun popOutbound(maxMtu: UInt, limit: UInt): List<OutboundPacket> {
         if (!ready.value) return emptyList()
         val packets = onEngine { it.popOutboundPackets(maxMtu, limit) }
-        if (packets.isNotEmpty()) collectEventsLocked()
+        if (packets.isNotEmpty()) {
+            collectEventsLocked()
+            // Outbox drain itself produces no EngineEvents, so refresh the
+            // counters explicitly. Otherwise a stale outbox size keeps the
+            // Wi-Fi Direct fallback retrying after the packet is already gone.
+            _stats.value = onEngine { it.getStats() }
+        }
         return packets
     }
 

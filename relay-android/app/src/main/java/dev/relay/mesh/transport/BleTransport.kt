@@ -252,7 +252,19 @@ class BleTransport(
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             val address = gatt.device.address
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                clients[address]?.discoveryAttempts = 0
                 runCatching { gatt.requestMtu(MAX_ATT_MTU) }
+                // Some controllers never deliver a successful MTU callback even
+                // though the link works. Service discovery must not depend on it,
+                // otherwise the peers see each other over scanning but the link
+                // never becomes ready and every outbound packet stays queued.
+                scope.launch {
+                    delay(700)
+                    val session = clients[address] ?: return@launch
+                    if (!session.ready) {
+                        runCatching { gatt.discoverServices() }
+                    }
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 clients.remove(address)?.let { session ->
                     runCatching { session.gatt.close() }
@@ -265,19 +277,35 @@ class BleTransport(
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            val address = gatt.device.address
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                clients[gatt.device.address]?.mtu = mtu
+                clients[address]?.mtu = mtu
                 publishMtu()
+            }
+            if (clients[address]?.ready != true) {
                 runCatching { gatt.discoverServices() }
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) return
-            val service = gatt.getService(SERVICE_UUID) ?: return
-            val characteristic = service.getCharacteristic(FRAME_CHAR_UUID) ?: return
-            val session = clients[gatt.device.address] ?: return
+            val address = gatt.device.address
+            val session = clients[address] ?: return
+            val service = gatt.getService(SERVICE_UUID)
+            val characteristic = service?.getCharacteristic(FRAME_CHAR_UUID)
+            if (status != BluetoothGatt.GATT_SUCCESS || service == null || characteristic == null) {
+                if (session.discoveryAttempts < 6 && !session.ready) {
+                    session.discoveryAttempts += 1
+                    scope.launch {
+                        delay(500L * session.discoveryAttempts)
+                        if (clients[address] === session && !session.ready) {
+                            runCatching { gatt.discoverServices() }
+                        }
+                    }
+                }
+                return
+            }
+            session.discoveryAttempts = 0
             runCatching { gatt.setCharacteristicNotification(characteristic, true) }
             characteristic.getDescriptor(CCCD_UUID)?.let { descriptor ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -542,6 +570,7 @@ class BleTransport(
         @Volatile var ready = false
         @Volatile var writing = false
         @Volatile var mtu = 23
+        @Volatile var discoveryAttempts = 0
         var characteristic: BluetoothGattCharacteristic? = null
     }
 }
