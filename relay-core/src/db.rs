@@ -1419,8 +1419,12 @@ mod tests {
         let db = Database::open_in_memory().expect("in-memory db");
         // The second packet arrives later but carries an older sender clock.
         // It must still render after the first packet, at the bottom.
-        assert!(db.insert_message(&text_message("first", 2_000), None).unwrap());
-        assert!(db.insert_message(&text_message("second", 1_000), None).unwrap());
+        assert!(db
+            .insert_message(&text_message("first", 2_000), None)
+            .unwrap());
+        assert!(db
+            .insert_message(&text_message("second", 1_000), None)
+            .unwrap());
 
         let messages = db.list_messages(BROADCAST_CHAT_ID, 10, None).unwrap();
         let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
@@ -1430,8 +1434,10 @@ mod tests {
     #[test]
     fn chat_summary_uses_local_arrival_order_for_late_messages() {
         let db = Database::open_in_memory().expect("in-memory db");
-        db.insert_message(&text_message("first", 2_000), None).unwrap();
-        db.insert_message(&text_message("second", 1_000), None).unwrap();
+        db.insert_message(&text_message("first", 2_000), None)
+            .unwrap();
+        db.insert_message(&text_message("second", 1_000), None)
+            .unwrap();
 
         let chats = db.list_chats("peer").unwrap();
         let broadcast = chats
