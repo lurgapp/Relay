@@ -103,45 +103,55 @@ fun MessageBubble(
                 }
                 message.replyToId?.let { ReplyQuote(outgoing) }
                 when (message.kind) {
-                    MessageKind.IMAGE -> ImageContent(message, status, onOpenMedia)
-                    MessageKind.VOICE -> message.media?.let { media ->
-                        VoicePlayer(media = media, isOutgoing = outgoing, modifier = Modifier.padding(top = 2.dp))
+                    MessageKind.IMAGE -> {
+                        ImageContent(message, status, onOpenMedia)
+                        if (message.text.isNotBlank()) {
+                            FormattedText(
+                                text = message.text,
+                                color = textColor,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                            )
+                        }
                     }
-                    MessageKind.FILE -> FileContent(message)
-                    else -> if (message.text.isNotEmpty()) {
-                        Text(
-                            text = message.text,
-                            color = textColor,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(horizontal = 1.dp, vertical = 1.dp),
+                    MessageKind.VOICE -> {
+                        message.media?.let { media ->
+                            VoicePlayer(media = media, isOutgoing = outgoing, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        FooterRow(
+                            message.timestampMs,
+                            outgoing,
+                            status,
+                            footerColor,
+                            modifier = Modifier.align(Alignment.End),
                         )
                     }
-                }
-                if (message.media?.mediaType == MediaType.IMAGE && message.text.isNotBlank()) {
-                    Text(
-                        text = message.text,
-                        color = textColor,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .padding(start = 12.dp, top = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = formatClock(message.timestampMs),
-                        color = footerColor,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    if (outgoing) {
-                        DeliveryTicks(
+                    MessageKind.FILE -> {
+                        FileContent(message)
+                        FooterRow(
+                            message.timestampMs,
+                            outgoing,
+                            status,
+                            footerColor,
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
+                    else -> if (message.text.isNotEmpty()) {
+                        SmartTextWithMeta(
+                            text = message.text,
+                            textColor = textColor,
+                            footerColor = footerColor,
+                            timestampMs = message.timestampMs,
+                            outgoing = outgoing,
                             status = status,
-                            tint = footerColor,
-                            deliveredTint = colors.accent,
+                        )
+                    } else {
+                        FooterRow(
+                            message.timestampMs,
+                            outgoing,
+                            status,
+                            footerColor,
+                            modifier = Modifier.align(Alignment.End),
                         )
                     }
                 }

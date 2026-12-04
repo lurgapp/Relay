@@ -34,6 +34,9 @@ data class RelayColors(
     val outgoingSub: Color,
     val danger: Color,
     val online: Color,
+    /** Elevated "premium section" surface, used by settings and pinned cards. */
+    val card: Color,
+    val cardLine: Color,
 )
 
 val LightRelayColors = RelayColors(
@@ -52,27 +55,34 @@ val LightRelayColors = RelayColors(
     outgoingSub = Color(0xFF4FAE4E),
     danger = Color(0xFFE53935),
     online = Color(0xFF34C759),
+    card = Color(0xFFFFFFFF),
+    cardLine = Color(0xFFE4E4E7),
 )
 
 val DarkRelayColors = RelayColors(
-    background = Color(0xFF141414),
-    grouped = Color(0xFF0F0F10),
-    chatBackground = Color(0xFF0E1621),
-    surface = Color(0xFF17212B),
-    surfaceAlt = Color(0xFF1F2936),
-    text = Color(0xFFF5F5F5),
-    muted = Color(0xFF7F91A4),
-    line = Color(0xFF232E3C),
+    background = Color(0xFF0F1013),
+    grouped = Color(0xFF0B0C0E),
+    chatBackground = Color(0xFF0C0D10),
+    surface = Color(0xFF16181D),
+    surfaceAlt = Color(0xFF1F2228),
+    text = Color(0xFFF2F4F7),
+    muted = Color(0xFF8A93A0),
+    line = Color(0xFF262930),
     accent = Color(0xFF3390EC),
     accentSoft = Color(0x293390EC),
     outgoingBubble = Color(0xFF2B5278),
-    incomingBubble = Color(0xFF182533),
+    incomingBubble = Color(0xFF191C22),
     outgoingSub = Color(0xFF7AB8F5),
     danger = Color(0xFFE53935),
     online = Color(0xFF34C759),
+    card = Color(0xFF16181D),
+    cardLine = Color(0xFF262930),
 )
 
 val LocalRelayColors = staticCompositionLocalOf { LightRelayColors }
+
+/** True only for the pure-black AMOLED palette; drives the chat backdrop pattern. */
+val LocalRelayAmoled = staticCompositionLocalOf { false }
 
 private val RelayTypography = Typography(
     displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 32.sp, letterSpacing = (-0.6).sp),
@@ -98,9 +108,11 @@ fun RelayTheme(
         colors.copy(
             background = Color.Black,
             grouped = Color.Black,
-            chatBackground = Color(0xFF05080C),
-            surface = Color(0xFF0D1319),
-            surfaceAlt = Color(0xFF161F29),
+            chatBackground = Color.Black,
+            surface = Color(0xFF0D0F12),
+            surfaceAlt = Color(0xFF171A20),
+            incomingBubble = Color(0xFF15171C),
+            outgoingBubble = Color(0xFF24445F),
         )
     } else {
         colors
@@ -143,8 +155,10 @@ fun RelayTheme(
             }
         }
     }
-    val finalColors = if (amoled && darkTheme) effective else colors
-    CompositionLocalProvider(LocalRelayColors provides finalColors) {
+    CompositionLocalProvider(
+        LocalRelayColors provides effective,
+        LocalRelayAmoled provides (amoled && darkTheme),
+    ) {
         MaterialTheme(colorScheme = scheme, typography = RelayTypography, content = content)
     }
 }

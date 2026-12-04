@@ -2,16 +2,24 @@ package dev.relay.mesh.ui.screens.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -37,16 +45,19 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,12 +65,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,9 +85,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,16 +104,23 @@ import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.core.MediaType
 import dev.relay.mesh.core.Message
 import dev.relay.mesh.core.MessageStatus
+import dev.relay.mesh.media.MediaPipeline
 import dev.relay.mesh.media.VoiceRecorder
+import dev.relay.mesh.ui.components.ChatBackdrop
 import dev.relay.mesh.ui.components.LocalPulseDot
 import dev.relay.mesh.ui.components.MeshAvatar
 import dev.relay.mesh.ui.components.MessageBubble
+import dev.relay.mesh.ui.text.RelayTextToolbar
+import dev.relay.mesh.ui.text.applyInlineFormat
 import dev.relay.mesh.ui.theme.LocalRelayColors
 import dev.relay.mesh.ui.viewmodel.ChatViewModel
 import dev.relay.mesh.ui.viewmodel.RelayViewModelFactory
 import dev.relay.mesh.util.Haptics
 import dev.relay.mesh.util.formatDuration
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 @Composable
@@ -117,7 +139,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
     val replyTo by vm.replyTo.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
     val peers by RelayRuntime.coordinator.peers.collectAsStateWithLifecycle()
-    var input by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(TextFieldValue("")) }
+    val scope = rememberCoroutineScope()
     var showInfo by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Message?>(null) }
     val recorder = remember { VoiceRecorder(context) }
@@ -151,6 +174,23 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
         if (!it) Haptics.heavy(view)
     }
 
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            Haptics.tick(view)
+            scope.launch {
+                val file = withContext(Dispatchers.IO) {
+                    runCatching { MediaPipeline.compressImage(context, uri) }.getOrNull()
+                }
+                if (file != null) {
+                    vm.sendMedia(file.absolutePath, MediaType.IMAGE)
+                } else {
+                    Haptics.heavy(view)
+                    Toast.makeText(context, "Не удалось подготовить фото", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     fun startRecording() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -177,6 +217,36 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
 
     val currentStart by rememberUpdatedState(::startRecording)
     val currentFinish by rememberUpdatedState(::finishRecording)
+    val micGesture = remember(view) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                currentStart()
+                if (!recording) return@awaitEachGesture
+                var dx = 0f
+                var dy = 0f
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    dx = change.position.x - down.position.x
+                    dy = change.position.y - down.position.y
+                    cancelHint = (-dx / 360f).coerceIn(0f, 1f)
+                    if (change.pressed) {
+                        change.consume()
+                        if (!locked && dy < -190f && dx > -240f) {
+                            locked = true
+                            Haptics.heavy(view)
+                            cancelHint = 0f
+                        }
+                    } else {
+                        change.consume()
+                        break
+                    }
+                }
+                if (!locked) currentFinish(dx < -240f)
+            }
+        }
+    }
 
     Column(
         Modifier
@@ -191,6 +261,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
             if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            ChatBackdrop(Modifier.matchParentSize())
             if (messages.isEmpty()) {
                 EmptyChat(chat?.kind ?: ChatKind.DIRECT)
             } else {
@@ -247,45 +318,22 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
         Composer(
             value = input,
             onValueChange = { input = it },
+            onPickPhoto = {
+                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
             recording = recording,
             locked = locked,
             onSend = {
-                if (input.isNotBlank()) {
+                val body = input.text
+                if (body.isNotBlank()) {
                     Haptics.click(view)
-                    vm.sendText(input)
-                    input = ""
+                    vm.sendText(body)
+                    input = TextFieldValue("")
                     focus.clearFocus()
                 }
             },
             onStopRecording = { finishRecording(false) },
-            micModifier = Modifier.pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    currentStart()
-                    if (!recording) return@awaitEachGesture
-                    var dx = 0f
-                    var dy = 0f
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        dx = change.position.x - down.position.x
-                        dy = change.position.y - down.position.y
-                        cancelHint = (-dx / 360f).coerceIn(0f, 1f)
-                        if (change.pressed) {
-                            change.consume()
-                            if (!locked && dy < -190f && dx > -240f) {
-                                locked = true
-                                Haptics.heavy(view)
-                                cancelHint = 0f
-                            }
-                        } else {
-                            change.consume()
-                            break
-                        }
-                    }
-                    if (!locked) currentFinish(dx < -240f)
-                }
-            },
+            micModifier = micGesture,
         )
         Spacer(Modifier.navigationBarsPadding())
     }
@@ -404,8 +452,41 @@ private fun ChatHeader(chat: ChatSummary?, peerCount: Int, onBack: () -> Unit, o
                 )
             }
         }
-        Text("E2EE", style = MaterialTheme.typography.labelSmall, color = colors.muted, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.width(12.dp))
+        SecurityBadge(kind)
+        Spacer(Modifier.width(10.dp))
+    }
+}
+
+@Composable
+private fun SecurityBadge(kind: ChatKind) {
+    val colors = LocalRelayColors.current
+    val (label, icon) = when (kind) {
+        ChatKind.BROADCAST -> "SIGNED" to Icons.Rounded.Verified
+        ChatKind.GROUP -> "SENDER KEY" to Icons.Rounded.Groups
+        ChatKind.DIRECT -> "E2EE" to Icons.Rounded.Lock
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(colors.surfaceAlt)
+            .border(1.dp, colors.line, RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (kind == ChatKind.DIRECT) colors.online else colors.accent,
+            modifier = Modifier.size(11.dp),
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (kind == ChatKind.DIRECT) colors.online else colors.accent,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
+        )
     }
 }
 
@@ -428,8 +509,9 @@ private fun DatePill() {
 
 @Composable
 private fun Composer(
-    value: String,
-    onValueChange: (String) -> Unit,
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    onPickPhoto: () -> Unit,
     recording: Boolean,
     locked: Boolean,
     onSend: () -> Unit,
@@ -438,69 +520,140 @@ private fun Composer(
 ) {
     val colors = LocalRelayColors.current
     val view = LocalView.current
+    val currentValue by rememberUpdatedState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val toolbar = remember(view) {
+        RelayTextToolbar(
+            view = view,
+            selection = { currentValue.selection },
+            onFormat = { format ->
+                currentOnValueChange(applyInlineFormat(currentValue, format))
+            },
+        )
+    }
+    DisposableEffect(toolbar) { onDispose { toolbar.hide() } }
+
+    val showSend = !recording && value.text.isNotBlank()
+    val pillShape = RoundedCornerShape(24.dp)
+
     Row(
         Modifier
             .fillMaxWidth()
             .background(colors.surface)
-            .border(0.5.dp, colors.line)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .border(1.dp, colors.cardLine.copy(alpha = 0.75f))
+            .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
+        Row(
             Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(pillShape)
                 .background(colors.surfaceAlt)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .border(1.dp, colors.cardLine.copy(alpha = 0.55f), pillShape)
+                .padding(2.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            if (recording) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(colors.danger))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (locked) "Запись зафиксирована" else "Запись…", color = if (locked) colors.accent else colors.danger, style = MaterialTheme.typography.bodyMedium)
-                }
-            } else {
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
-                    cursorBrush = SolidColor(colors.accent),
-                    maxLines = 6,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() }),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        Box {
-                            if (value.isEmpty()) Text("Сообщение...", color = colors.muted, style = MaterialTheme.typography.bodyLarge)
-                            inner()
-                        }
-                    },
-                )
-            }
-        }
-        if (!recording && value.isNotBlank()) {
             IconButton(
-                onClick = onSend,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(colors.accent),
-            ) {
-                Icon(Icons.Rounded.Send, contentDescription = "Отправить", tint = Color.White, modifier = Modifier.size(19.dp))
-            }
-        } else {
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (recording) colors.danger else colors.accent)
-                    .then(if (locked) Modifier.clickable { Haptics.heavy(view); onStopRecording() } else micModifier),
-                contentAlignment = Alignment.Center,
+                onClick = { Haptics.click(view); onPickPhoto() },
+                modifier = Modifier.size(38.dp),
             ) {
                 Icon(
-                    if (locked) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = "Голосовое сообщение",
-                    tint = Color.White,
+                    Icons.Rounded.AttachFile,
+                    contentDescription = "Прикрепить сжатое фото",
+                    tint = colors.muted,
                     modifier = Modifier.size(20.dp),
                 )
+            }
+            if (recording) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(colors.danger))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (locked) "Запись зафиксирована" else "Запись…",
+                        color = if (locked) colors.accent else colors.danger,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            } else {
+                CompositionLocalProvider(LocalTextToolbar provides toolbar) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+                        cursorBrush = SolidColor(colors.accent),
+                        maxLines = 6,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onSend() }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 3.dp, vertical = 10.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (value.text.isEmpty()) {
+                                    Text(
+                                        "Сообщение…",
+                                        color = colors.muted,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                }
+            }
+
+            AnimatedContent(
+                targetState = showSend,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.72f, animationSpec = tween(180))) togetherWith
+                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f, animationSpec = tween(120)))
+                },
+                contentAlignment = Alignment.Center,
+                label = "composer-action",
+                modifier = Modifier.padding(end = 1.dp, bottom = 1.dp).size(40.dp),
+            ) { sending ->
+                if (sending) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(colors.accent)
+                            .clickable(onClick = onSend),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Send,
+                            contentDescription = "Отправить",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(if (recording) colors.danger else colors.accent)
+                            .then(
+                                if (locked) Modifier.clickable { Haptics.heavy(view); onStopRecording() }
+                                else micModifier,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (locked) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = "Голосовое сообщение",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
         }
     }

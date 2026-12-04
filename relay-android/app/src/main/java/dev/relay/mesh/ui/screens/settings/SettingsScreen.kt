@@ -495,8 +495,8 @@ private fun SettingsGroup(content: @Composable () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(LocalRelayColors.current.surface)
-            .border(0.5.dp, LocalRelayColors.current.line, RoundedCornerShape(14.dp)),
+            .background(LocalRelayColors.current.card)
+            .border(1.dp, LocalRelayColors.current.cardLine, RoundedCornerShape(14.dp)),
     ) { content() }
 }
 
@@ -582,8 +582,8 @@ private fun ThemePicker(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(colors.surface)
-            .border(0.5.dp, colors.line, RoundedCornerShape(14.dp))
+            .background(colors.card)
+            .border(1.dp, colors.cardLine, RoundedCornerShape(14.dp))
             .padding(12.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
