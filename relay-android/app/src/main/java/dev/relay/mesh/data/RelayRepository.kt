@@ -1,6 +1,7 @@
 package dev.relay.mesh.data
 
 import android.content.Context
+import android.util.Log
 import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.core.Contact
 import dev.relay.mesh.core.DeliveryReceipt
@@ -222,6 +223,7 @@ class RelayRepository(private val context: Context) {
             refreshChats()
         }
         if (events.warnings.isNotEmpty()) {
+            events.warnings.forEach { Log.w("RelayCore", it) }
             _lastError.value = events.warnings.lastOrNull()
         }
         _events.tryEmit(events)

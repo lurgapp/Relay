@@ -24,17 +24,18 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
+import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.relay.mesh.core.OutboundPacket
 import dev.relay.mesh.data.RelayRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
@@ -48,14 +49,15 @@ import java.util.concurrent.ConcurrentHashMap
  * Every node advertises a compact 8-byte route id in manufacturer data and runs
  * a GATT server. The node with the lexicographically smaller route id opens the
  * GATT client connection; the other side accepts it. This avoids double links.
- * Frames are written to every peer (mesh flooding) and every incoming ATT write
- * is handed to the Rust core.
+ * Both client writes and server notifications are serialized against their
+ * completion callbacks so multi-frame packets and batches are never dropped.
  */
 class BleTransport(
     private val context: Context,
     private val repository: RelayRepository,
 ) : MeshTransport {
     companion object {
+        private const val TAG = "RelayBle"
         val SERVICE_UUID: UUID = UUID.fromString("8c6d2f10-3f7d-4f4b-9e3a-6a1f0d9b2c71")
         val FRAME_CHAR_UUID: UUID = UUID.fromString("8c6d2f10-3f7d-4f4b-9e3a-6a1f0d9b2c72")
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -63,6 +65,25 @@ class BleTransport(
         const val PROTOCOL_FLAG = 1
         const val MAX_ATT_MTU = 517
     }
+
+    private enum class ClientState {
+        CONNECTING,
+        DISCOVERING,
+        SUBSCRIBING,
+        READY,
+        CLOSED,
+    }
+
+    private data class ConnectBackoff(
+        val failures: Int,
+        val nextAttemptAtMs: Long,
+    )
+
+    private data class PendingNotification(
+        val address: String,
+        val device: BluetoothDevice,
+        val bytes: ByteArray,
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manager = context.getSystemService(BluetoothManager::class.java)
@@ -81,13 +102,25 @@ class BleTransport(
 
     private val clients = ConcurrentHashMap<String, ClientSession>()
     private val clientWriteQueues = ConcurrentHashMap<String, ArrayDeque<ByteArray>>()
+    private val connectLock = Any()
+    private val connectCooldowns = ConcurrentHashMap<String, ConnectBackoff>()
+    private val addressToRoute = ConcurrentHashMap<String, String>()
+    private val peerLastSeen = ConcurrentHashMap<String, Long>()
+
     private var server: BluetoothGattServer? = null
     private val subscribers = ConcurrentHashMap<String, BluetoothDevice>()
     private val serverMtus = ConcurrentHashMap<String, Int>()
+    private val serverNotifyQueue = ArrayDeque<PendingNotification>()
+    @Volatile private var serverNotifying = false
+    @Volatile private var serverNotifyAddress: String? = null
+    @Volatile private var serverNotifyStartedAtMs = 0L
+
     private var localRouteId: ByteArray = ByteArray(8)
     private var scanning = false
     private var advertising = false
     private var advertiseRetry: Job? = null
+    private var pruneJob: Job? = null
+    private var identityJob: Job? = null
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -95,24 +128,39 @@ class BleTransport(
             val data = result.scanRecord?.getManufacturerSpecificData(COMPANY_ID) ?: return
             if (data.size < 10 || data[0].toInt() != PROTOCOL_FLAG) return
             val remoteId = data.copyOfRange(1, 9)
-            val hex = remoteId.joinToString("") { "%02x".format(it) }
             if (remoteId.contentEquals(localRouteId)) return
+
+            val routeHex = remoteId.joinToString("") { "%02x".format(it) }
+            val address = result.device.address
+            addressToRoute[address] = routeHex
+            peerLastSeen[routeHex] = System.currentTimeMillis()
             upsertPeer(
                 MeshPeer(
-                    id = result.device.address,
-                    label = "BLE ${result.device.address.takeLast(5)}",
+                    id = routeHex,
+                    label = "BLE ${routeHex.take(6)}",
                     kind = TransportKind.BLE,
                     rssi = result.rssi,
                 ),
+                replaceAddress = address,
             )
+
             // Deterministic central role. A smaller id dials a larger one.
             if (!lexicographicallySmaller(localRouteId, remoteId)) return
-            if (clients.containsKey(result.device.address)) return
-            connect(result.device)
+            synchronized(connectLock) {
+                if (clients.values.any { it.routeHex == routeHex && it.state != ClientState.CLOSED }) {
+                    return
+                }
+                val backoff = connectCooldowns[routeHex]
+                if (backoff != null && System.currentTimeMillis() < backoff.nextAttemptAtMs) {
+                    return
+                }
+                connect(routeHex, result.device)
+            }
         }
 
         override fun onScanFailed(errorCode: Int) {
-            _running.value = false
+            Log.w(TAG, "BLE scan failed: $errorCode")
+            scanning = false
         }
     }
 
@@ -129,22 +177,51 @@ class BleTransport(
         // loop woke the CPU permanently and opened a discoverability gap each
         // cycle. A failed start is retried with a long backoff.
         startAdvertising()
+        identityJob = scope.launch {
+            repository.identity.collect {
+                if (!_running.value) return@collect
+                val updated = routeId()
+                if (!updated.contentEquals(localRouteId)) {
+                    localRouteId = updated
+                    restartAdvertising()
+                }
+            }
+        }
+        pruneJob = scope.launch {
+            while (isActive && _running.value) {
+                delay(15_000)
+                pruneStalePeers()
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
     override suspend fun stop() {
         _running.value = false
+        identityJob?.cancel()
+        identityJob = null
+        pruneJob?.cancel()
+        pruneJob = null
         advertiseRetry?.cancel()
         advertiseRetry = null
         advertising = false
         stopScanning()
         runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
         clients.values.forEach { session ->
+            session.state = ClientState.CLOSED
             runCatching { session.gatt.disconnect() }
             runCatching { session.gatt.close() }
         }
         clients.clear()
         clientWriteQueues.clear()
+        connectCooldowns.clear()
+        addressToRoute.clear()
+        peerLastSeen.clear()
+        synchronized(serverNotifyQueue) {
+            serverNotifyQueue.clear()
+            serverNotifying = false
+            serverNotifyAddress = null
+        }
         runCatching { server?.clearServices() }
         runCatching { server?.close() }
         server = null
@@ -155,22 +232,40 @@ class BleTransport(
     }
 
     override suspend fun send(frames: List<OutboundPacket>) {
-        if (!_running.value) return
+        if (!_running.value || frames.isEmpty()) return
         for (frame in frames) {
             for ((address, session) in clients) {
-                if (!session.ready) continue
+                if (session.state != ClientState.READY) continue
                 val queue = clientWriteQueues.getOrPut(address) { ArrayDeque() }
+                var startDrain = false
                 synchronized(queue) {
                     queue.addLast(frame.bytes)
-                    if (queue.size == 1) {
-                        scope.launch { drainClientQueue(address) }
-                    }
+                    if (!session.writing) startDrain = true
+                }
+                if (startDrain) {
+                    scope.launch { drainClientQueue(address) }
                 }
             }
-            for ((address, device) in subscribers) {
-                notifyDevice(device, address, frame.bytes)
+            if (subscribers.isNotEmpty()) {
+                var startServerDrain = false
+                synchronized(serverNotifyQueue) {
+                    for ((address, device) in subscribers) {
+                        serverNotifyQueue.addLast(PendingNotification(address, device, frame.bytes))
+                    }
+                    if (!serverNotifying) startServerDrain = true
+                }
+                if (startServerDrain) {
+                    scope.launch { drainServerQueue() }
+                }
             }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun restartAdvertising() {
+        advertising = false
+        runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
+        startAdvertising()
     }
 
     @SuppressLint("MissingPermission")
@@ -205,9 +300,7 @@ class BleTransport(
         }
 
         override fun onStartFailure(errorCode: Int) {
-            // Another advertisement may own the radio. Scanning still works,
-            // and Wi-Fi Direct remains available. Retry slowly instead of
-            // hammering the radio.
+            Log.w(TAG, "BLE advertise failed: errorCode=$errorCode")
             advertising = false
             advertiseRetry?.cancel()
             advertiseRetry = scope.launch {
@@ -228,6 +321,9 @@ class BleTransport(
         runCatching {
             scanner.startScan(null, settings, scanCallback)
             scanning = true
+            Log.i(TAG, "BLE scan started")
+        }.onFailure {
+            Log.w(TAG, "BLE scan start failed", it)
         }
     }
 
@@ -239,50 +335,84 @@ class BleTransport(
     }
 
     @SuppressLint("MissingPermission")
-    private fun connect(device: BluetoothDevice) {
+    private fun connect(routeHex: String, device: BluetoothDevice) {
         val gatt = runCatching {
             device.connectGatt(context, false, clientCallback, BluetoothDevice.TRANSPORT_LE)
         }.getOrNull() ?: return
-        val session = ClientSession(device, gatt)
+        val session = ClientSession(routeHex, device, gatt)
         clients[device.address] = session
+        // Guard against hung connectGatt calls that never deliver a state change.
+        scope.launch {
+            delay(15_000)
+            val current = clients[device.address]
+            if (current === session &&
+                session.state != ClientState.READY &&
+                session.state != ClientState.CLOSED
+            ) {
+                Log.w(TAG, "GATT connect/setup timeout for $routeHex (${device.address})")
+                closeClientSession(device.address, recordFailure = true)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun closeClientSession(address: String, recordFailure: Boolean) {
+        val session = clients.remove(address) ?: return
+        val wasReady = session.state == ClientState.READY
+        session.state = ClientState.CLOSED
+        runCatching { session.gatt.disconnect() }
+        runCatching { session.gatt.close() }
+        clientWriteQueues.remove(address)
+        if (recordFailure && !wasReady) {
+            val prev = connectCooldowns[session.routeHex]?.failures ?: 0
+            val failures = prev + 1
+            val waitMs = (1_500L shl (failures - 1).coerceAtMost(4)).coerceAtMost(20_000L)
+            connectCooldowns[session.routeHex] = ConnectBackoff(
+                failures = failures,
+                nextAttemptAtMs = System.currentTimeMillis() + waitMs,
+            )
+        } else {
+            connectCooldowns[session.routeHex] = ConnectBackoff(
+                failures = 0,
+                nextAttemptAtMs = System.currentTimeMillis() + 800L,
+            )
+        }
+        publishMtu()
     }
 
     private val clientCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             val address = gatt.device.address
+            val session = clients[address] ?: return
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                clients[address]?.discoveryAttempts = 0
+                session.discoveryAttempts = 0
                 runCatching { gatt.requestMtu(MAX_ATT_MTU) }
-                // Some controllers never deliver a successful MTU callback even
-                // though the link works. Service discovery must not depend on it,
-                // otherwise the peers see each other over scanning but the link
-                // never becomes ready and every outbound packet stays queued.
+                // Some controllers never deliver an MTU callback; fall back to
+                // service discovery only after giving requestMtu plenty of time
+                // (2.5s+ on some links) so the two GATT operations do not collide.
                 scope.launch {
-                    delay(700)
-                    val session = clients[address] ?: return@launch
-                    if (!session.ready) {
+                    delay(4_500)
+                    if (clients[address] === session && session.state == ClientState.CONNECTING) {
+                        session.state = ClientState.DISCOVERING
                         runCatching { gatt.discoverServices() }
                     }
                 }
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                clients.remove(address)?.let { session ->
-                    runCatching { session.gatt.close() }
-                }
-                clientWriteQueues.remove(address)
-                _peers.value = _peers.value.filterNot { it.id == address }.toSet()
-                prunePeers()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
+                closeClientSession(address, recordFailure = true)
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
             val address = gatt.device.address
+            val session = clients[address] ?: return
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                clients[address]?.mtu = mtu
+                session.mtu = mtu
                 publishMtu()
             }
-            if (clients[address]?.ready != true) {
+            if (session.state == ClientState.CONNECTING) {
+                session.state = ClientState.DISCOVERING
                 runCatching { gatt.discoverServices() }
             }
         }
@@ -291,38 +421,68 @@ class BleTransport(
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             val address = gatt.device.address
             val session = clients[address] ?: return
+            if (session.state == ClientState.READY || session.state == ClientState.CLOSED) return
+
             val service = gatt.getService(SERVICE_UUID)
             val characteristic = service?.getCharacteristic(FRAME_CHAR_UUID)
             if (status != BluetoothGatt.GATT_SUCCESS || service == null || characteristic == null) {
-                if (session.discoveryAttempts < 6 && !session.ready) {
+                if (session.discoveryAttempts < 5) {
                     session.discoveryAttempts += 1
+                    val attempt = session.discoveryAttempts
                     scope.launch {
-                        delay(500L * session.discoveryAttempts)
-                        if (clients[address] === session && !session.ready) {
+                        delay(500L * attempt)
+                        if (clients[address] === session && session.state == ClientState.DISCOVERING) {
                             runCatching { gatt.discoverServices() }
                         }
                     }
+                } else {
+                    closeClientSession(address, recordFailure = true)
                 }
                 return
             }
+
             session.discoveryAttempts = 0
-            runCatching { gatt.setCharacteristicNotification(characteristic, true) }
-            characteristic.getDescriptor(CCCD_UUID)?.let { descriptor ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    runCatching {
-                        gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    @Suppress("DEPRECATION")
-                    runCatching { gatt.writeDescriptor(descriptor) }
-                }
-            }
             session.characteristic = characteristic
-            session.ready = true
-            publishMtu()
-            scope.launch { repository.onLinkUp(gatt.device.address) }
+            runCatching { gatt.setCharacteristicNotification(characteristic, true) }
+            val descriptor = characteristic.getDescriptor(CCCD_UUID)
+            if (descriptor != null) {
+                session.state = ClientState.SUBSCRIBING
+                val queued = writeCccd(gatt, descriptor)
+                if (!queued) {
+                    scope.launch {
+                        delay(200)
+                        if (clients[address] === session && session.state == ClientState.SUBSCRIBING) {
+                            if (!writeCccd(gatt, descriptor)) {
+                                markClientReady(session)
+                            }
+                        }
+                    }
+                }
+                scope.launch {
+                    delay(2_000)
+                    if (clients[address] === session && session.state == ClientState.SUBSCRIBING) {
+                        markClientReady(session)
+                    }
+                }
+            } else {
+                markClientReady(session)
+            }
+        }
+
+        override fun onDescriptorWrite(
+            gatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int,
+        ) {
+            if (descriptor.uuid != CCCD_UUID) return
+            val session = clients[gatt.device.address] ?: return
+            if (session.state != ClientState.SUBSCRIBING) return
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                markClientReady(session)
+            } else {
+                Log.w(TAG, "CCCD write failed ($status) for ${session.routeHex}")
+                closeClientSession(gatt.device.address, recordFailure = true)
+            }
         }
 
         override fun onCharacteristicChanged(
@@ -356,47 +516,99 @@ class BleTransport(
     }
 
     @SuppressLint("MissingPermission")
+    private fun writeCccd(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            }.getOrDefault(BluetoothStatusCodes.ERROR_UNKNOWN) == BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            run {
+                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                runCatching { gatt.writeDescriptor(descriptor) }.getOrDefault(false)
+            }
+        }
+    }
+
+    private fun markClientReady(session: ClientSession) {
+        if (session.state == ClientState.READY || session.state == ClientState.CLOSED) return
+        session.state = ClientState.READY
+        connectCooldowns.remove(session.routeHex)
+        Log.i(TAG, "Client ready: ${session.routeHex} (${session.device.address}, mtu=${session.mtu})")
+        publishMtu()
+        scope.launch { repository.onLinkUp(session.routeHex) }
+        if (clientWriteQueues[session.device.address]?.isNotEmpty() == true) {
+            scope.launch { drainClientQueue(session.device.address) }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private suspend fun drainClientQueue(address: String) {
         val session = clients[address] ?: return
+        if (session.state != ClientState.READY) return
         val queue = clientWriteQueues.getOrPut(address) { ArrayDeque() }
         while (true) {
             val value: ByteArray
             synchronized(queue) {
-                if (session.writing) return
+                if (session.writing) {
+                    if (System.currentTimeMillis() - session.writeStartedAtMs < 2_000L) return
+                    session.writing = false
+                }
                 value = queue.pollFirst() ?: run {
                     clientWriteQueues.remove(address)
                     return
                 }
                 session.writing = true
+                session.writeStartedAtMs = System.currentTimeMillis()
             }
             val characteristic = session.characteristic
             if (characteristic == null) {
                 session.writing = false
                 return
             }
-            var ok = false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val status = runCatching {
-                    session.gatt.writeCharacteristic(
-                        characteristic,
-                        value,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                    )
-                }.getOrDefault(BluetoothStatusCodes.ERROR_UNKNOWN)
-                ok = status == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION")
-                run {
-                    characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                    characteristic.value = value
-                    ok = runCatching { session.gatt.writeCharacteristic(characteristic) }.getOrDefault(false)
+            var ok = writeClientCharacteristic(session.gatt, characteristic, value)
+            if (!ok) {
+                delay(30)
+                if (clients[address] === session && session.state == ClientState.READY) {
+                    ok = writeClientCharacteristic(session.gatt, characteristic, value)
                 }
             }
-            if (!ok) {
-                session.writing = false
-                // No retry storm: drop this frame, the core will resend it.
+            if (ok) {
+                val startedAt = session.writeStartedAtMs
+                scope.launch {
+                    delay(2_000)
+                    if (clients[address] === session && session.writing && session.writeStartedAtMs == startedAt) {
+                        session.writing = false
+                        drainClientQueue(address)
+                    }
+                }
+                return
             }
-            return
+            session.writing = false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun writeClientCharacteristic(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        value: ByteArray,
+    ): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                gatt.writeCharacteristic(
+                    characteristic,
+                    value,
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                )
+            }.getOrDefault(BluetoothStatusCodes.ERROR_UNKNOWN) == BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            run {
+                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                characteristic.value = value
+                runCatching { gatt.writeCharacteristic(characteristic) }.getOrDefault(false)
+            }
         }
     }
 
@@ -410,7 +622,10 @@ class BleTransport(
             BluetoothGattCharacteristic.PERMISSION_WRITE,
         )
         characteristic.addDescriptor(
-            BluetoothGattDescriptor(CCCD_UUID, BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE),
+            BluetoothGattDescriptor(
+                CCCD_UUID,
+                BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
+            ),
         )
         service.addCharacteristic(characteristic)
         gattServer.addService(service)
@@ -422,9 +637,20 @@ class BleTransport(
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 subscribers.remove(device.address)
                 serverMtus.remove(device.address)
-                _peers.value = _peers.value.filterNot { it.id == device.address }.toSet()
+                var kickDrain = false
+                synchronized(serverNotifyQueue) {
+                    val iter = serverNotifyQueue.iterator()
+                    while (iter.hasNext()) {
+                        if (iter.next().address == device.address) iter.remove()
+                    }
+                    if (serverNotifying && serverNotifyAddress == device.address) {
+                        serverNotifying = false
+                        serverNotifyAddress = null
+                        kickDrain = serverNotifyQueue.isNotEmpty()
+                    }
+                }
                 publishMtu()
-                prunePeers()
+                if (kickDrain) scope.launch { drainServerQueue() }
             }
         }
 
@@ -442,17 +668,27 @@ class BleTransport(
             offset: Int,
             value: ByteArray,
         ) {
-            if (descriptor.uuid == CCCD_UUID && value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
-                subscribers[device.address] = device
-                publishMtu()
-                scope.launch { repository.onLinkUp(device.address) }
-                upsertPeer(
-                    MeshPeer(
-                        id = device.address,
-                        label = "BLE ${device.address.takeLast(5)}",
-                        kind = TransportKind.BLE,
-                    ),
-                )
+            if (descriptor.uuid == CCCD_UUID) {
+                if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
+                    subscribers[device.address] = device
+                    Log.i(TAG, "Server subscriber added: ${device.address} (total=${subscribers.size})")
+                    publishMtu()
+                    scope.launch { repository.onLinkUp(addressToRoute[device.address] ?: device.address) }
+                    if (_peers.value.none { it.kind == TransportKind.BLE }) {
+                        val routeId = addressToRoute[device.address]
+                        val id = routeId ?: device.address
+                        upsertPeer(
+                            MeshPeer(
+                                id = id,
+                                label = "BLE ${id.take(6)}",
+                                kind = TransportKind.BLE,
+                            ),
+                        )
+                    }
+                } else if (value.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)) {
+                    subscribers.remove(device.address)
+                    publishMtu()
+                }
             }
             if (responseNeeded) {
                 server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
@@ -476,65 +712,158 @@ class BleTransport(
             }
         }
 
-        override fun onNotificationSent(device: BluetoothDevice, status: Int) = Unit
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            Log.i(TAG, "onNotificationSent: ${device.address} status=$status")
+            synchronized(serverNotifyQueue) {
+                serverNotifying = false
+                serverNotifyAddress = null
+            }
+            scope.launch { drainServerQueue() }
+        }
     }
 
     @SuppressLint("MissingPermission")
-    private fun notifyDevice(device: BluetoothDevice, address: String, value: ByteArray) {
-        val characteristic = server
-            ?.getService(SERVICE_UUID)
-            ?.getCharacteristic(FRAME_CHAR_UUID) ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            server?.notifyCharacteristicChanged(device, characteristic, false, value)
+    private suspend fun drainServerQueue() {
+        while (_running.value) {
+            val next: PendingNotification
+            synchronized(serverNotifyQueue) {
+                if (serverNotifying) {
+                    if (System.currentTimeMillis() - serverNotifyStartedAtMs < 2_000L) return
+                    serverNotifying = false
+                }
+                next = serverNotifyQueue.pollFirst() ?: return
+                if (!subscribers.containsKey(next.address)) return@synchronized
+                serverNotifying = true
+                serverNotifyAddress = next.address
+                serverNotifyStartedAtMs = System.currentTimeMillis()
+            }
+            if (!subscribers.containsKey(next.address)) {
+                synchronized(serverNotifyQueue) {
+                    if (serverNotifyAddress == next.address) {
+                        serverNotifying = false
+                        serverNotifyAddress = null
+                    }
+                }
+                continue
+            }
+            var ok = notifyDevice(next.device, next.bytes)
+            if (!ok) {
+                delay(30)
+                if (subscribers.containsKey(next.address)) {
+                    ok = notifyDevice(next.device, next.bytes)
+                }
+            }
+            if (ok) {
+                val startedAt = serverNotifyStartedAtMs
+                scope.launch {
+                    delay(2_000)
+                    val shouldRetry = synchronized(serverNotifyQueue) {
+                        if (serverNotifying && serverNotifyStartedAtMs == startedAt) {
+                            serverNotifying = false
+                            serverNotifyAddress = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (shouldRetry) drainServerQueue()
+                }
+                return
+            }
+            synchronized(serverNotifyQueue) {
+                serverNotifying = false
+                serverNotifyAddress = null
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun notifyDevice(device: BluetoothDevice, value: ByteArray): Boolean {
+        val gattServer = server ?: return false
+        val characteristic = gattServer
+            .getService(SERVICE_UUID)
+            ?.getCharacteristic(FRAME_CHAR_UUID) ?: return false
+        val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val rc = runCatching {
+                gattServer.notifyCharacteristicChanged(device, characteristic, false, value)
+            }.getOrDefault(BluetoothStatusCodes.ERROR_UNKNOWN)
+            if (rc != BluetoothStatusCodes.SUCCESS) {
+                Log.w(TAG, "notifyCharacteristicChanged(${device.address}, ${value.size}B) rc=$rc")
+            } else {
+                Log.i(TAG, "notifyCharacteristicChanged(${device.address}, ${value.size}B) queued")
+            }
+            rc == BluetoothStatusCodes.SUCCESS
         } else {
             @Suppress("DEPRECATION")
             run {
                 characteristic.value = value
-                @Suppress("DEPRECATION")
-                server?.notifyCharacteristicChanged(device, characteristic, false)
+                runCatching {
+                    gattServer.notifyCharacteristicChanged(device, characteristic, false)
+                }.getOrDefault(false)
             }
         }
-        @Suppress("UNUSED_VARIABLE")
-        val ignored = address
+        return ok
     }
 
     private fun deliver(address: String, bytes: ByteArray) {
         if (bytes.isEmpty()) return
+        Log.i(TAG, "Inbound BLE frame ${bytes.size}B from $address")
+        val peerId = addressToRoute[address] ?: address
         scope.launch {
-            repository.onInbound(address, bytes)
+            repository.onInbound(peerId, bytes)
             repository.collectEvents()
         }
     }
 
     private fun publishMtu() {
-        val readyClients = clients.values.count { it.ready }
+        val readyClients = clients.values.count { it.state == ClientState.READY }
         _activeLinks.value = readyClients + subscribers.size
         val candidates = buildList {
-            clients.values.filter { it.ready }.forEach { add(it.mtu) }
+            clients.values.filter { it.state == ClientState.READY }.forEach { add(it.mtu) }
             addAll(serverMtus.values)
         }
-        if (candidates.isEmpty()) {
-            _frameMtu.value = 480
+        _frameMtu.value = if (candidates.isEmpty()) {
+            480
         } else {
-            _frameMtu.value = candidates.min().coerceIn(64, 480)
+            // ATT payload limit per write/notification is ATT_MTU - 3 bytes.
+            (candidates.min() - 3).coerceIn(64, 480)
         }
     }
 
     /**
-     * Scan callbacks fire many times per second with fresh RSSI values. A plain
-     * Set would treat each reading as a new node because MeshPeer includes RSSI,
-     * so keep one row per physical Bluetooth address and refresh it in place.
+     * Scan callbacks fire many times per second with fresh RSSI values, and BLE
+     * random addresses rotate periodically. Keep one row per stable route id
+     * and avoid re-emitting state for minor RSSI jitter.
      */
-    private fun upsertPeer(peer: MeshPeer) {
+    private fun upsertPeer(peer: MeshPeer, replaceAddress: String? = null) {
         val current = _peers.value
         val previous = current.firstOrNull { it.id == peer.id }
-        val next = (current.filterNot { it.id == peer.id } + peer).toSet()
-        if (previous != peer) _peers.value = next
+        val rssiUnchanged = previous != null &&
+            previous.label == peer.label &&
+            kotlin.math.abs((previous.rssi ?: 0) - (peer.rssi ?: 0)) < 6
+        val hasStaleAddr = replaceAddress != null && current.any { it.id == replaceAddress }
+        if (rssiUnchanged && !hasStaleAddr) return
+        val next = (current.filterNot { it.id == peer.id || (replaceAddress != null && it.id == replaceAddress) } + peer).toSet()
+        _peers.value = next
     }
 
-    private fun prunePeers() {
-        // Keep the advertised peer set even if a connection drops; scanning will
-        // refresh it. Subscribed BLE addresses remain valid descriptions.
+    private fun pruneStalePeers() {
+        val now = System.currentTimeMillis()
+        val activeRoutes = buildSet {
+            clients.values.filter { it.state == ClientState.READY }.forEach { add(it.routeHex) }
+            subscribers.keys.mapNotNullTo(this) { addressToRoute[it] }
+        }
+        val current = _peers.value
+        val pruned = current.filter { peer ->
+            if (peer.kind != TransportKind.BLE) return@filter true
+            if (peer.id in activeRoutes) return@filter true
+            if (subscribers.containsKey(peer.id)) return@filter true
+            val seen = peerLastSeen[peer.id] ?: 0L
+            now - seen < 45_000L
+        }.toSet()
+        if (pruned.size != current.size) {
+            _peers.value = pruned
+        }
     }
 
     private fun routeId(): ByteArray {
@@ -564,11 +893,13 @@ class BleTransport(
     }
 
     private class ClientSession(
+        val routeHex: String,
         val device: BluetoothDevice,
         val gatt: BluetoothGatt,
     ) {
-        @Volatile var ready = false
+        @Volatile var state = ClientState.CONNECTING
         @Volatile var writing = false
+        @Volatile var writeStartedAtMs = 0L
         @Volatile var mtu = 23
         @Volatile var discoveryAttempts = 0
         var characteristic: BluetoothGattCharacteristic? = null

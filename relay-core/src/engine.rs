@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
 use probabilistic_collections::bloom::BloomFilter;
-use snow::{HandshakeState, TransportState};
+use snow::{HandshakeState, StatelessTransportState};
 use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::crypto::{
@@ -26,10 +26,12 @@ const FRAGMENT_TTL_SECS: u64 = 120;
 const OUTBOX_RETRY_MS: i64 = 30_000;
 const SEEN_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const RELAY_RETENTION_MS: i64 = 48 * 60 * 60 * 1000;
+const MAX_CLOCK_SKEW_MS: i64 = 24 * 60 * 60 * 1000;
+const NOISE_RECOVERY_COOLDOWN_SECS: u64 = 10;
 const RATE_CAPACITY: f64 = 512.0;
 const RATE_PER_SECOND: f64 = 120.0;
 
-type SnowTransport = TransportState;
+type SnowTransport = StatelessTransportState;
 
 struct NoiseSession {
     transport: Option<SnowTransport>,
@@ -84,6 +86,7 @@ pub struct RelayEngine {
     identity: RwLock<Option<Arc<Identity>>>,
     sessions: Mutex<HashMap<String, NoiseSession>>,
     pending_handshakes: Mutex<HashMap<String, PendingHandshake>>,
+    noise_recovery_at: Mutex<HashMap<String, std::time::Instant>>,
     bloom: Mutex<BloomFilter<[u8; 16]>>,
     fragments: Mutex<HashMap<[u8; 16], FragmentAssembly>>,
     pending_frames: Mutex<VecDeque<PendingWirePacket>>,
@@ -117,6 +120,7 @@ impl RelayEngine {
             identity: RwLock::new(identity),
             sessions: Mutex::new(HashMap::new()),
             pending_handshakes: Mutex::new(HashMap::new()),
+            noise_recovery_at: Mutex::new(HashMap::new()),
             bloom: Mutex::new(BloomFilter::new(131_072, 0.001)),
             fragments: Mutex::new(HashMap::new()),
             pending_frames: Mutex::new(VecDeque::new()),
@@ -199,6 +203,7 @@ impl RelayEngine {
         *self.identity.write() = Some(identity);
         self.sessions.lock().clear();
         self.pending_handshakes.lock().clear();
+        self.noise_recovery_at.lock().clear();
         Ok(info)
     }
 
@@ -211,6 +216,7 @@ impl RelayEngine {
         *self.identity.write() = None;
         self.sessions.lock().clear();
         self.pending_handshakes.lock().clear();
+        self.noise_recovery_at.lock().clear();
         self.fragments.lock().clear();
         self.pending_frames.lock().clear();
         self.bloom.lock().clear();
@@ -878,7 +884,14 @@ impl RelayEngine {
         {
             let mut pending = self.pending_frames.lock();
             for packet in stored {
-                self.db.mark_outbox_attempted(&packet.packet_id)?;
+                let delete_after_pop = packet.kind == "ACK"
+                    || (packet.kind == "BROADCAST" && packet.attempts >= 1)
+                    || (packet.kind == "NOISE" && packet.attempts >= 3);
+                if delete_after_pop {
+                    self.db.delete_outbox_packet(&packet.packet_id)?;
+                } else {
+                    self.db.mark_outbox_attempted(&packet.packet_id)?;
+                }
                 if let Some(message_id) = &packet.message_id {
                     if marked_messages.insert(message_id.clone()) {
                         if let Some(msg) = self.db.get_message(message_id)? {
@@ -940,6 +953,7 @@ impl RelayEngine {
                     kind: packet.kind,
                     priority: OUTBOX_PRIORITY_CHUNK,
                     message_id: None,
+                    attempts: 0,
                     created_at_ms: packet.stored_at_ms,
                 },
                 sent_bytes: 0,
@@ -1043,7 +1057,7 @@ impl RelayEngine {
         };
         let aad = bincode::serialize(&header)?;
         let ciphertext = if use_noise {
-            self.noise_encrypt(&recipient.user_id, &plaintext)?
+            self.noise_encrypt(&recipient.user_id, &nonce, &plaintext)?
         } else {
             let key = derive_bootstrap_key(me.x25519_secret(), &recipient_public);
             crypto::aead_encrypt(&key, &nonce, &aad, &plaintext)?
@@ -1158,43 +1172,45 @@ impl RelayEngine {
             .is_some_and(|s| s.transport.is_some())
     }
 
-    fn noise_encrypt(&self, peer_id: &str, plaintext: &[u8]) -> Result<Vec<u8>> {
-        let mut sessions = self.sessions.lock();
+    fn noise_encrypt(&self, peer_id: &str, nonce: &[u8; 12], plaintext: &[u8]) -> Result<Vec<u8>> {
+        let sessions = self.sessions.lock();
         let session = sessions
-            .get_mut(peer_id)
+            .get(peer_id)
             .ok_or_else(|| RelayError::SessionMissing {
                 peer_id: peer_id.to_string(),
             })?;
         let transport = session
             .transport
-            .as_mut()
+            .as_ref()
             .ok_or_else(|| RelayError::SessionMissing {
                 peer_id: peer_id.to_string(),
             })?;
+        let n = u64::from_le_bytes(nonce[..8].try_into().expect("8-byte nonce prefix"));
         let mut out = vec![0u8; plaintext.len() + 64];
         let len = transport
-            .write_message(plaintext, &mut out)
+            .write_message(n, plaintext, &mut out)
             .map_err(|_| RelayError::crypto("Noise transport encryption failed"))?;
         out.truncate(len);
         Ok(out)
     }
 
-    fn noise_decrypt(&self, peer_id: &str, ciphertext: &[u8]) -> Result<Vec<u8>> {
-        let mut sessions = self.sessions.lock();
+    fn noise_decrypt(&self, peer_id: &str, nonce: &[u8; 12], ciphertext: &[u8]) -> Result<Vec<u8>> {
+        let sessions = self.sessions.lock();
         let session = sessions
-            .get_mut(peer_id)
+            .get(peer_id)
             .ok_or_else(|| RelayError::SessionMissing {
                 peer_id: peer_id.to_string(),
             })?;
         let transport = session
             .transport
-            .as_mut()
+            .as_ref()
             .ok_or_else(|| RelayError::SessionMissing {
                 peer_id: peer_id.to_string(),
             })?;
+        let n = u64::from_le_bytes(nonce[..8].try_into().expect("8-byte nonce prefix"));
         let mut out = vec![0u8; ciphertext.len() + 64];
         let len = transport
-            .read_message(ciphertext, &mut out)
+            .read_message(n, ciphertext, &mut out)
             .map_err(|_| RelayError::crypto("Noise transport authentication failed"))?;
         out.truncate(len);
         Ok(out)
@@ -1214,11 +1230,18 @@ impl RelayEngine {
             }
         };
         let now = now_ms();
-        if packet.header.expires_at_ms <= now {
+        if packet.header.expires_at_ms <= packet.header.created_at_ms {
+            events.warn("dropped a packet with an invalid lifetime");
+            return Ok(events);
+        }
+        // Offline mesh phones frequently run without NTP sync and can easily
+        // drift by tens of minutes or hours. Replay protection relies on
+        // packet_id dedup + Ed25519 + PoW rather than tight wall-clock bounds.
+        if packet.header.expires_at_ms.saturating_add(MAX_CLOCK_SKEW_MS) <= now {
             events.warn("dropped an expired packet");
             return Ok(events);
         }
-        if packet.header.created_at_ms > now + 5 * 60 * 1000 {
+        if packet.header.created_at_ms > now.saturating_add(MAX_CLOCK_SKEW_MS) {
             events.warn("dropped a packet with a clock from the future");
             return Ok(events);
         }
@@ -1298,6 +1321,9 @@ impl RelayEngine {
         let envelope = match self.decrypt_envelope(&packet, &me) {
             Ok(envelope) => envelope,
             Err(error) => {
+                if packet.header.crypto == CryptoMode::Noise {
+                    self.recover_noise_session(&packet);
+                }
                 events.warn(error.to_string());
                 return Ok(events);
             }
@@ -1335,7 +1361,9 @@ impl RelayEngine {
     fn decrypt_envelope(&self, packet: &MeshPacket, me: &Identity) -> Result<Envelope> {
         let plaintext = match packet.header.crypto {
             CryptoMode::SignedCleartext => packet.payload.clone(),
-            CryptoMode::Noise => self.noise_decrypt(&packet.header.sender_id, &packet.payload)?,
+            CryptoMode::Noise => {
+                self.noise_decrypt(&packet.header.sender_id, &packet.header.nonce, &packet.payload)?
+            }
             CryptoMode::Bootstrap => {
                 let sender_x = PublicKey::from(packet.header.sender_x25519);
                 let key = derive_bootstrap_key(me.x25519_secret(), &sender_x);
@@ -1757,6 +1785,23 @@ impl RelayEngine {
 
     #[allow(clippy::too_many_arguments)]
     fn send_ack_with(&self, contact: &Contact, chat_id: &str, message_id: &str) -> Result<()> {
+        self.send_ack_mode(contact, chat_id, message_id, false)
+    }
+
+    fn send_ack_bootstrap(&self, contact: &Contact, chat_id: &str, message_id: &str) -> Result<()> {
+        if !self.ack_enabled.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.send_ack_mode(contact, chat_id, message_id, true)
+    }
+
+    fn send_ack_mode(
+        &self,
+        contact: &Contact,
+        chat_id: &str,
+        message_id: &str,
+        force_bootstrap: bool,
+    ) -> Result<()> {
         let body = EnvelopeBody::Ack {
             ack_for_message_id: message_id.to_string(),
         };
@@ -1768,7 +1813,7 @@ impl RelayEngine {
             WireKind::Ack,
             body,
             7,
-            false,
+            force_bootstrap,
         )?;
         Ok(())
     }
@@ -1916,6 +1961,33 @@ impl RelayEngine {
         Ok(events)
     }
 
+    fn recover_noise_session(&self, packet: &MeshPacket) {
+        let peer_id = &packet.header.sender_id;
+        if self.pending_handshakes.lock().contains_key(peer_id) {
+            return;
+        }
+        self.sessions.lock().remove(peer_id);
+        let should_restart = {
+            let mut guard = self.noise_recovery_at.lock();
+            let now = std::time::Instant::now();
+            match guard.get(peer_id) {
+                Some(last) if now.duration_since(*last).as_secs() < NOISE_RECOVERY_COOLDOWN_SECS => {
+                    false
+                }
+                _ => {
+                    guard.insert(peer_id.clone(), now);
+                    true
+                }
+            }
+        };
+        if !should_restart {
+            return;
+        }
+        if let Ok(contact) = self.ensure_incoming_contact(packet, "") {
+            let _ = self.start_noise_session(&contact);
+        }
+    }
+
     fn start_noise_session(&self, contact: &Contact) -> Result<()> {
         if self.sessions.lock().contains_key(&contact.user_id) {
             return Ok(());
@@ -1991,9 +2063,28 @@ impl RelayEngine {
         let mut events = EngineEvents::default();
         match step {
             1 => {
-                if self.pending_handshakes.lock().contains_key(&peer_id) {
-                    return Ok(events);
+                {
+                    let pending = self.pending_handshakes.lock();
+                    if let Some(existing) = pending.get(&peer_id) {
+                        match existing.state {
+                            HandshakeStateHolder::Initiator(_) => {
+                                // Break simultaneous-initiation ties deterministically:
+                                // the lexicographically smaller user_id stays Initiator;
+                                // the larger user_id yields and acts as Responder.
+                                if me.user_id() < peer_id {
+                                    return Ok(events);
+                                }
+                            }
+                            HandshakeStateHolder::Responder(_) => {
+                                // Peer resent step 1 (e.g. lost step 2 or restarted);
+                                // rebuild responder state below.
+                            }
+                        }
+                    }
                 }
+                // Drop any stale established session so we safely use Bootstrap
+                // AEAD until the fresh Noise_XX handshake completes.
+                self.sessions.lock().remove(&peer_id);
                 let params: snow::params::NoiseParams = crypto::NOISE_PARAMS
                     .parse()
                     .map_err(|_| RelayError::crypto("invalid Noise parameters"))?;
@@ -2036,7 +2127,7 @@ impl RelayEngine {
                     .map_err(|_| RelayError::crypto("could not write Noise handshake 3"))?;
                 reply.truncate(len);
                 let transport = handshake
-                    .into_transport_mode()
+                    .into_stateless_transport_mode()
                     .map_err(|_| RelayError::crypto("could not enter Noise transport mode"))?;
                 drop(pending);
                 self.sessions.lock().insert(
@@ -2045,9 +2136,12 @@ impl RelayEngine {
                         transport: Some(transport),
                     },
                 );
+                if let Err(error) = self.reencrypt_pending_direct_texts(&contact) {
+                    events.warn(format!("could not re-encrypt queued texts: {error}"));
+                }
                 self.enqueue_noise_message(&me, &contact, &peer_id, 3, reply)?;
                 if let Err(error) =
-                    self.send_ack(&contact, &contact.direct_chat_id, &envelope.message_id)
+                    self.send_ack_bootstrap(&contact, &contact.direct_chat_id, &envelope.message_id)
                 {
                     events.warn(format!("could not ACK Noise handshake 2: {error}"));
                 }
@@ -2066,7 +2160,7 @@ impl RelayEngine {
                     .read_message(data, &mut payload)
                     .map_err(|_| RelayError::crypto("Noise handshake 3 authentication failed"))?;
                 let transport = handshake
-                    .into_transport_mode()
+                    .into_stateless_transport_mode()
                     .map_err(|_| RelayError::crypto("could not enter Noise transport mode"))?;
                 drop(pending);
                 self.sessions.lock().insert(
@@ -2075,8 +2169,11 @@ impl RelayEngine {
                         transport: Some(transport),
                     },
                 );
+                if let Err(error) = self.reencrypt_pending_direct_texts(&contact) {
+                    events.warn(format!("could not re-encrypt queued texts: {error}"));
+                }
                 if let Err(error) =
-                    self.send_ack(&contact, &contact.direct_chat_id, &envelope.message_id)
+                    self.send_ack_bootstrap(&contact, &contact.direct_chat_id, &envelope.message_id)
                 {
                     events.warn(format!("could not ACK Noise handshake 3: {error}"));
                 }
@@ -2088,6 +2185,41 @@ impl RelayEngine {
         }
         let _ = packet;
         Ok(events)
+    }
+
+    fn reencrypt_pending_direct_texts(&self, contact: &Contact) -> Result<()> {
+        let pending = self.db.pending_text_outbox_for_peer(&contact.user_id)?;
+        for (old_packet_id, message_id) in pending {
+            let Some(msg) = self.db.get_message(&message_id)? else {
+                continue;
+            };
+            if !msg.is_outgoing
+                || msg.status == MessageStatus::Delivered
+                || msg.kind != MessageKind::Text
+            {
+                continue;
+            }
+            self.db.delete_outbox_packet(&old_packet_id)?;
+            self.pending_frames
+                .lock()
+                .retain(|item| item.stored.packet_id != old_packet_id);
+            let new_packet_id = self.queue_direct_envelope(
+                contact,
+                &msg.chat_id,
+                &msg.id,
+                msg.timestamp_ms,
+                WireKind::Text,
+                EnvelopeBody::Text {
+                    text: msg.text,
+                    reply_to: msg.reply_to_id,
+                },
+                7,
+                false,
+            )?;
+            self.db
+                .set_message_packet_id(&msg.id, &hex::encode(new_packet_id))?;
+        }
+        Ok(())
     }
 
     fn enqueue_noise_message(
@@ -2584,5 +2716,148 @@ mod tests {
         let restored = second.get_identity().unwrap().unwrap();
         assert_eq!(restored.user_id, info.user_id);
         assert_eq!(restored.nickname, "Mira");
+    }
+
+    #[test]
+    fn packets_survive_offline_clock_skew() {
+        let (alice, bob, _alice_dir, _bob_dir) = engine_pair();
+        let me = alice.require_identity().unwrap();
+        let future_ms = now_ms() + 15 * 60 * 1000;
+        let envelope = Envelope {
+            version: PROTOCOL_VERSION,
+            sender_id: me.user_id(),
+            sender_name: me.nickname.clone(),
+            message_id: new_message_id(),
+            chat_id: BROADCAST_CHAT_ID.to_string(),
+            timestamp_ms: future_ms,
+            body: EnvelopeBody::Broadcast {
+                text: "часы спешат на 15 минут".into(),
+                reply_to: None,
+            },
+        };
+        let plaintext = envelope.encode().unwrap();
+        let header = PacketHeader {
+            version: PROTOCOL_VERSION,
+            kind: WireKind::Broadcast,
+            packet_id: new_packet_id(),
+            sender_id: me.user_id(),
+            sender_ed25519: me.ed25519_public(),
+            sender_x25519: me.x25519_public(),
+            ephemeral_x25519: crypto::secure_random::<32>(),
+            recipient_tag: BROADCAST_TAG,
+            created_at_ms: future_ms,
+            expires_at_ms: future_ms + 24 * 60 * 60 * 1000,
+            crypto: CryptoMode::SignedCleartext,
+            nonce: [0u8; 12],
+            payload_len: plaintext.len() as u32,
+        };
+        let mut packet = crypto::sign_packet(header, plaintext, me.signing_key()).unwrap();
+        packet.ttl = 2;
+        crypto::mine_pow(&mut packet, alice.pow_difficulty.load(Ordering::Relaxed));
+        let wire = packet.encode().unwrap();
+
+        let events = bob.on_bytes_received("ble".into(), wire).unwrap();
+        assert!(events.warnings.is_empty(), "unexpected warnings: {:?}", events.warnings);
+        let nearby = bob
+            .get_messages(BROADCAST_CHAT_ID.into(), 50, None)
+            .unwrap();
+        assert!(nearby.iter().any(|m| m.text == "часы спешат на 15 минут"));
+    }
+
+    #[test]
+    fn simultaneous_qr_scan_converges_noise_handshake() {
+        let (alice, bob, _alice_dir, _bob_dir) = engine_pair();
+        let bob_contact = alice
+            .add_contact_from_qr(bob.qr_payload().unwrap())
+            .unwrap();
+        let alice_contact = bob
+            .add_contact_from_qr(alice.qr_payload().unwrap())
+            .unwrap();
+        exchange(&alice, &bob);
+        assert_eq!(alice.get_stats().unwrap().active_sessions, 1);
+        assert_eq!(bob.get_stats().unwrap().active_sessions, 1);
+
+        alice
+            .send_text_message(bob_contact.direct_chat_id.clone(), "от Алисы".into(), None)
+            .unwrap();
+        bob.send_text_message(alice_contact.direct_chat_id.clone(), "от Боба".into(), None)
+            .unwrap();
+        exchange(&alice, &bob);
+
+        let bob_msgs = bob
+            .get_messages(alice_contact.direct_chat_id.clone(), 50, None)
+            .unwrap();
+        let alice_msgs = alice
+            .get_messages(bob_contact.direct_chat_id.clone(), 50, None)
+            .unwrap();
+        assert!(bob_msgs.iter().any(|m| m.text == "от Алисы"));
+        assert!(alice_msgs.iter().any(|m| m.text == "от Боба"));
+    }
+
+    #[test]
+    fn noise_session_recovers_after_peer_restart() {
+        let (alice, bob, _alice_dir, bob_dir) = engine_pair();
+        let contact = alice
+            .add_contact_from_qr(bob.qr_payload().unwrap())
+            .unwrap();
+        exchange(&alice, &bob);
+        assert_eq!(alice.get_stats().unwrap().active_sessions, 1);
+        assert_eq!(bob.get_stats().unwrap().active_sessions, 1);
+
+        // Simulate Bob restarting the app and losing in-memory Noise sessions.
+        drop(bob);
+        let bob = RelayEngine::new(
+            bob_dir
+                .path()
+                .join("relay.sqlite")
+                .to_string_lossy()
+                .into_owned(),
+            bob_dir.path().join("media").to_string_lossy().into_owned(),
+        )
+        .unwrap();
+        assert_eq!(bob.get_stats().unwrap().active_sessions, 0);
+
+        // Alice still has her old Noise session; her first packet triggers
+        // automatic Noise recovery on Bob.
+        alice
+            .send_text_message(contact.direct_chat_id.clone(), "первое".into(), None)
+            .unwrap();
+        exchange(&alice, &bob);
+        assert_eq!(alice.get_stats().unwrap().active_sessions, 1);
+        assert_eq!(bob.get_stats().unwrap().active_sessions, 1);
+
+        // Subsequent direct messages flow seamlessly in both directions, and the
+        // pre-recovery message queued during restart is also re-encrypted and delivered.
+        alice
+            .send_text_message(contact.direct_chat_id.clone(), "после рестарта".into(), None)
+            .unwrap();
+        exchange(&alice, &bob);
+        let bob_msgs = bob
+            .get_messages(contact.direct_chat_id, 50, None)
+            .unwrap();
+        assert!(bob_msgs.iter().any(|m| m.text == "первое"));
+        assert!(bob_msgs.iter().any(|m| m.text == "после рестарта"));
+    }
+
+    #[test]
+    fn ack_and_broadcast_do_not_clog_outbox_forever() {
+        let (alice, bob, _alice_dir, _bob_dir) = engine_pair();
+        let contact = alice
+            .add_contact_from_qr(bob.qr_payload().unwrap())
+            .unwrap();
+        exchange(&alice, &bob);
+        alice
+            .send_text_message(BROADCAST_CHAT_ID.into(), "эфир".into(), None)
+            .unwrap();
+        alice
+            .send_text_message(contact.direct_chat_id.clone(), "личное".into(), None)
+            .unwrap();
+        exchange(&alice, &bob);
+        // Simulate a retry cycle 31s later for any remaining broadcast attempt.
+        let _ = alice.pop_outbound_packets(4096, 64).unwrap();
+        let alice_stats = alice.get_stats().unwrap();
+        let bob_stats = bob.get_stats().unwrap();
+        assert_eq!(bob_stats.outbox_packets, 0);
+        assert!(alice_stats.outbox_packets <= 1);
     }
 }

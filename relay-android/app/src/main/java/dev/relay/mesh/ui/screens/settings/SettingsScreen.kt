@@ -562,7 +562,7 @@ private fun TgSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
     ) {
         Box(
             Modifier
-                .padding(start = thumbOffset)
+                .padding(start = thumbOffset.coerceAtLeast(0.dp))
                 .size(22.dp)
                 .clip(RoundedCornerShape(50))
                 .background(Color.White),

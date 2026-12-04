@@ -20,6 +20,7 @@ pub struct StoredPacket {
     pub kind: String,
     pub priority: u8,
     pub message_id: Option<String>,
+    pub attempts: u32,
     pub created_at_ms: i64,
 }
 
@@ -967,7 +968,7 @@ impl Database {
     ) -> Result<Vec<StoredPacket>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
-            "SELECT packet_id,peer_id,bytes,kind,priority,message_id,created_at_ms
+            "SELECT packet_id,peer_id,bytes,kind,priority,message_id,attempts,created_at_ms
              FROM outbox
              WHERE last_sent_at_ms IS NULL OR last_sent_at_ms <= ?1
              ORDER BY priority ASC, created_at_ms ASC, packet_id ASC
@@ -982,7 +983,8 @@ impl Database {
                 kind: row.get(3)?,
                 priority: row.get::<_, i32>(4)?.clamp(0, 255) as u8,
                 message_id: row.get(5)?,
-                created_at_ms: row.get(6)?,
+                attempts: row.get::<_, i64>(6)?.max(0) as u32,
+                created_at_ms: row.get(7)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -1020,6 +1022,21 @@ impl Database {
             params![packet_id.to_vec()],
         )?;
         Ok(())
+    }
+
+    pub fn pending_text_outbox_for_peer(&self, peer_id: &str) -> Result<Vec<([u8; 16], String)>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT packet_id, message_id FROM outbox
+             WHERE peer_id=?1 AND kind='TEXT' AND message_id IS NOT NULL",
+        )?;
+        let rows = stmt.query_map(params![peer_id], |row| {
+            Ok((
+                blob_id(row.get::<_, Vec<u8>>(0)?)?,
+                row.get::<_, String>(1)?,
+            ))
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     pub fn store_relay_packet(

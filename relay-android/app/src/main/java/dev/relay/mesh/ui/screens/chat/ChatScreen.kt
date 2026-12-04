@@ -85,6 +85,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -258,15 +259,33 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
         }
     }
 
-    SwipeBackToClose(onBack = onBack) {
+    val hideKeyboard = {
+        keyboard?.hide()
+        focus.clearFocus(force = true)
+    }
+
+    SwipeBackToClose(
+        onBack = {
+            hideKeyboard()
+            onBack()
+        },
+        onSwipeStart = hideKeyboard,
+    ) {
     Column(
         Modifier
             .fillMaxSize()
             .background(colors.chatBackground)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding(),
+            .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        ChatHeader(chat = chat, peerCount = nodeCount, onBack = onBack, onInfo = { showInfo = true })
+        ChatHeader(
+            chat = chat,
+            peerCount = nodeCount,
+            onBack = {
+                hideKeyboard()
+                onBack()
+            },
+            onInfo = { showInfo = true },
+        )
         val listState = rememberLazyListState()
         LaunchedEffect(messages.size) {
             if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
@@ -275,7 +294,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .hideKeyboardOnSwipeDown(imeVisible) { keyboard?.hide(); focus.clearFocus(force = true) },
+                .hideKeyboardOnSwipeDown(imeVisible, hideKeyboard),
         ) {
             ChatBackdrop(Modifier.matchParentSize())
             if (messages.isEmpty()) {
@@ -354,8 +373,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
             },
             onStopRecording = { finishRecording(false) },
             micModifier = micGesture,
+            modifier = Modifier.hideKeyboardOnSwipeDown(imeVisible, hideKeyboard),
         )
-        Spacer(Modifier.navigationBarsPadding())
     }
     }
 
@@ -413,12 +432,14 @@ private fun Modifier.hideKeyboardOnSwipeDown(
 } else {
     pointerInput(imeVisible) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val threshold = viewConfiguration.touchSlop * 2.5f
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val dx = change.position.x - down.position.x
                 val dy = change.position.y - down.position.y
-                if (dy > viewConfiguration.touchSlop * 3f) {
+                if (dy > threshold && dy > abs(dx) * 1.25f) {
                     onHide()
                     break
                 }
@@ -562,6 +583,7 @@ private fun Composer(
     onSend: () -> Unit,
     onStopRecording: () -> Unit,
     micModifier: Modifier,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
     val view = LocalView.current
@@ -582,7 +604,7 @@ private fun Composer(
     val pillShape = RoundedCornerShape(24.dp)
 
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(colors.surface)
             .border(1.dp, colors.cardLine.copy(alpha = 0.75f))

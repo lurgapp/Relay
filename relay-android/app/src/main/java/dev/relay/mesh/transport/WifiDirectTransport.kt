@@ -69,6 +69,7 @@ class WifiDirectTransport(
     private var connecting = AtomicBoolean(false)
     private var groupInfo: WifiP2pInfo? = null
     private val knownDevices = ConcurrentHashMap<String, WifiP2pDevice>()
+    @Volatile private var upgradePending = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -158,6 +159,7 @@ class WifiDirectTransport(
     /** Called by BLE when a peer advertises a backlog of media chunks. */
     suspend fun upgrade() {
         if (!_running.value) return
+        upgradePending = true
         if (groupInfo?.groupFormed == true) {
             if (sockets.isEmpty()) connectToFirstPeer()
         } else {
@@ -185,8 +187,9 @@ class WifiDirectTransport(
         val ch = channel ?: return
         runCatching {
             wifi.requestPeers(ch) { list ->
+                knownDevices.clear()
                 list?.deviceList?.forEach { knownDevices[it.deviceAddress] = it }
-                if (groupInfo?.groupFormed != true && knownDevices.isNotEmpty()) {
+                if (upgradePending && groupInfo?.groupFormed != true && knownDevices.isNotEmpty()) {
                     connectToFirstPeer()
                 }
             }
