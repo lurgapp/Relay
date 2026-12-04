@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -69,7 +70,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,7 +87,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -110,6 +115,7 @@ import dev.relay.mesh.ui.components.ChatBackdrop
 import dev.relay.mesh.ui.components.LocalPulseDot
 import dev.relay.mesh.ui.components.MeshAvatar
 import dev.relay.mesh.ui.components.MessageBubble
+import dev.relay.mesh.ui.components.SwipeBackToClose
 import dev.relay.mesh.ui.text.RelayTextToolbar
 import dev.relay.mesh.ui.text.applyInlineFormat
 import dev.relay.mesh.ui.theme.LocalRelayColors
@@ -134,12 +140,16 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
     val view = LocalView.current
     val colors = LocalRelayColors.current
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val messages by vm.messages.collectAsStateWithLifecycle()
     val chat by vm.chat.collectAsStateWithLifecycle()
     val replyTo by vm.replyTo.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
-    val peers by RelayRuntime.coordinator.peers.collectAsStateWithLifecycle()
+    val nodeCount by RelayRuntime.coordinator.nodeCount.collectAsStateWithLifecycle()
     var input by remember { mutableStateOf(TextFieldValue("")) }
+    var inputGeneration by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     var showInfo by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Message?>(null) }
@@ -248,6 +258,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
         }
     }
 
+    SwipeBackToClose(onBack = onBack) {
     Column(
         Modifier
             .fillMaxSize()
@@ -255,12 +266,17 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding(),
     ) {
-        ChatHeader(chat = chat, peerCount = peers.size, onBack = onBack, onInfo = { showInfo = true })
+        ChatHeader(chat = chat, peerCount = nodeCount, onBack = onBack, onInfo = { showInfo = true })
         val listState = rememberLazyListState()
         LaunchedEffect(messages.size) {
             if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .hideKeyboardOnSwipeDown(imeVisible) { keyboard?.hide(); focus.clearFocus(force = true) },
+        ) {
             ChatBackdrop(Modifier.matchParentSize())
             if (messages.isEmpty()) {
                 EmptyChat(chat?.kind ?: ChatKind.DIRECT)
@@ -317,6 +333,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
         }
         Composer(
             value = input,
+            generation = inputGeneration,
             onValueChange = { input = it },
             onPickPhoto = {
                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -328,14 +345,18 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
                 if (body.isNotBlank()) {
                     Haptics.click(view)
                     vm.sendText(body)
+                    // Flush the IME composition with the field, otherwise some
+                    // keyboards restore the sent fragment one frame later.
                     input = TextFieldValue("")
-                    focus.clearFocus()
+                    focus.clearFocus(force = true)
+                    inputGeneration += 1
                 }
             },
             onStopRecording = { finishRecording(false) },
             micModifier = micGesture,
         )
         Spacer(Modifier.navigationBarsPadding())
+    }
     }
 
     if (showInfo) {
@@ -350,7 +371,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
                         ChatKind.GROUP -> "Группа"
                         else -> "Личный чат"
                     })
-                    InfoRow("Узлов в радиусе", peers.size.toString())
+                    InfoRow("Узлов в радиусе", nodeCount.toString())
                     InfoRow("Участников", (chat?.memberCount ?: 0).toString())
                     InfoRow("TTL", if (chat?.kind == ChatKind.BROADCAST) "2 прыжка" else "7 прыжков")
                     InfoRow("Шифрование", when (chat?.kind) {
@@ -379,6 +400,29 @@ fun ChatScreen(chatId: String, onBack: () -> Unit) {
                         Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White)
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun Modifier.hideKeyboardOnSwipeDown(
+    imeVisible: Boolean,
+    onHide: () -> Unit,
+): Modifier = if (!imeVisible) {
+    this
+} else {
+    pointerInput(imeVisible) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val dy = change.position.y - down.position.y
+                if (dy > viewConfiguration.touchSlop * 3f) {
+                    onHide()
+                    break
+                }
+                if (!change.pressed) break
             }
         }
     }
@@ -510,6 +554,7 @@ private fun DatePill() {
 @Composable
 private fun Composer(
     value: TextFieldValue,
+    generation: Int,
     onValueChange: (TextFieldValue) -> Unit,
     onPickPhoto: () -> Unit,
     recording: Boolean,
@@ -581,30 +626,32 @@ private fun Composer(
                 }
             } else {
                 CompositionLocalProvider(LocalTextToolbar provides toolbar) {
-                    BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
-                        cursorBrush = SolidColor(colors.accent),
-                        maxLines = 6,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { onSend() }),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 3.dp, vertical = 10.dp),
-                        decorationBox = { inner ->
-                            Box {
-                                if (value.text.isEmpty()) {
-                                    Text(
-                                        "Сообщение…",
-                                        color = colors.muted,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
+                    key(generation) {
+                        BasicTextField(
+                            value = value,
+                            onValueChange = onValueChange,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+                            cursorBrush = SolidColor(colors.accent),
+                            maxLines = 6,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { onSend() }),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 3.dp, vertical = 10.dp),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (value.text.isEmpty()) {
+                                        Text(
+                                            "Сообщение…",
+                                            color = colors.muted,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                        )
+                                    }
+                                    inner()
                                 }
-                                inner()
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
 

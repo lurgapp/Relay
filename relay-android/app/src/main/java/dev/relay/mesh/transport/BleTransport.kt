@@ -86,7 +86,8 @@ class BleTransport(
     private val serverMtus = ConcurrentHashMap<String, Int>()
     private var localRouteId: ByteArray = ByteArray(8)
     private var scanning = false
-    private var advertiseJob: Job? = null
+    private var advertising = false
+    private var advertiseRetry: Job? = null
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -96,11 +97,13 @@ class BleTransport(
             val remoteId = data.copyOfRange(1, 9)
             val hex = remoteId.joinToString("") { "%02x".format(it) }
             if (remoteId.contentEquals(localRouteId)) return
-            _peers.value = _peers.value + MeshPeer(
-                id = hex,
-                label = "BLE ${hex.take(6)}",
-                kind = TransportKind.BLE,
-                rssi = result.rssi,
+            upsertPeer(
+                MeshPeer(
+                    id = result.device.address,
+                    label = "BLE ${result.device.address.takeLast(5)}",
+                    kind = TransportKind.BLE,
+                    rssi = result.rssi,
+                ),
             )
             // Deterministic central role. A smaller id dials a larger one.
             if (!lexicographicallySmaller(localRouteId, remoteId)) return
@@ -122,21 +125,18 @@ class BleTransport(
         startServer()
         startScanning()
         _running.value = true
-        advertiseJob = scope.launch {
-            while (isActive && _running.value) {
-                startAdvertising()
-                delay(12_000)
-                runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
-                delay(150)
-            }
-        }
+        // Advertise once instead of stopping/restarting every 12 s: the old
+        // loop woke the CPU permanently and opened a discoverability gap each
+        // cycle. A failed start is retried with a long backoff.
+        startAdvertising()
     }
 
     @SuppressLint("MissingPermission")
     override suspend fun stop() {
         _running.value = false
-        advertiseJob?.cancel()
-        advertiseJob = null
+        advertiseRetry?.cancel()
+        advertiseRetry = null
+        advertising = false
         stopScanning()
         runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
         clients.values.forEach { session ->
@@ -175,6 +175,7 @@ class BleTransport(
 
     @SuppressLint("MissingPermission")
     private fun startAdvertising() {
+        if (!_running.value || advertising) return
         val advertiser = adapter?.bluetoothLeAdvertiser ?: return
         val payload = ByteArray(10)
         payload[0] = PROTOCOL_FLAG.toByte()
@@ -190,7 +191,7 @@ class BleTransport(
             .addServiceUuid(ParcelUuid(SERVICE_UUID))
             .build()
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
             .setConnectable(true)
             .setTimeout(0)
@@ -199,9 +200,20 @@ class BleTransport(
     }
 
     private val advertiseCallback = object : AdvertiseCallback() {
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+            advertising = true
+        }
+
         override fun onStartFailure(errorCode: Int) {
             // Another advertisement may own the radio. Scanning still works,
-            // and Wi-Fi Direct remains available.
+            // and Wi-Fi Direct remains available. Retry slowly instead of
+            // hammering the radio.
+            advertising = false
+            advertiseRetry?.cancel()
+            advertiseRetry = scope.launch {
+                delay(20_000)
+                startAdvertising()
+            }
         }
     }
 
@@ -246,6 +258,7 @@ class BleTransport(
                     runCatching { session.gatt.close() }
                 }
                 clientWriteQueues.remove(address)
+                _peers.value = _peers.value.filterNot { it.id == address }.toSet()
                 prunePeers()
             }
         }
@@ -381,6 +394,7 @@ class BleTransport(
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 subscribers.remove(device.address)
                 serverMtus.remove(device.address)
+                _peers.value = _peers.value.filterNot { it.id == device.address }.toSet()
                 publishMtu()
                 prunePeers()
             }
@@ -404,10 +418,12 @@ class BleTransport(
                 subscribers[device.address] = device
                 publishMtu()
                 scope.launch { repository.onLinkUp(device.address) }
-                _peers.value = _peers.value + MeshPeer(
-                    id = device.address,
-                    label = "BLE ${device.address.takeLast(5)}",
-                    kind = TransportKind.BLE,
+                upsertPeer(
+                    MeshPeer(
+                        id = device.address,
+                        label = "BLE ${device.address.takeLast(5)}",
+                        kind = TransportKind.BLE,
+                    ),
                 )
             }
             if (responseNeeded) {
@@ -474,6 +490,18 @@ class BleTransport(
         } else {
             _frameMtu.value = candidates.min().coerceIn(64, 480)
         }
+    }
+
+    /**
+     * Scan callbacks fire many times per second with fresh RSSI values. A plain
+     * Set would treat each reading as a new node because MeshPeer includes RSSI,
+     * so keep one row per physical Bluetooth address and refresh it in place.
+     */
+    private fun upsertPeer(peer: MeshPeer) {
+        val current = _peers.value
+        val previous = current.firstOrNull { it.id == peer.id }
+        val next = (current.filterNot { it.id == peer.id } + peer).toSet()
+        if (previous != peer) _peers.value = next
     }
 
     private fun prunePeers() {

@@ -72,8 +72,8 @@ class MeshForegroundService : Service() {
                 runCatching { RelayRuntime.repository.awaitReady() }
                 RelayRuntime.coordinator.start()
                 observeJob = scope.launch {
-                    RelayRuntime.coordinator.peers.collectLatest { peers ->
-                        updateNotification(peers.size)
+                    RelayRuntime.coordinator.nodeCount.collectLatest { nodes ->
+                        updateNotification(nodes)
                     }
                 }
             }

@@ -44,10 +44,9 @@ object UpdateEventStream {
         try {
             if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
             var data = StringBuilder()
+            // readLine() blocks on the IO dispatcher, so the SSE socket does not
+            // spin a 100 ms polling loop while it waits for the next release.
             val reader = connection.inputStream.bufferedReader()
-            while (!reader.ready()) {
-                delay(100)
-            }
             while (true) {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) {

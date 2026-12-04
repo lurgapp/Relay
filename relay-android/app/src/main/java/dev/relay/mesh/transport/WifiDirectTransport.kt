@@ -186,13 +186,6 @@ class WifiDirectTransport(
         runCatching {
             wifi.requestPeers(ch) { list ->
                 list?.deviceList?.forEach { knownDevices[it.deviceAddress] = it }
-                _peers.value = list?.deviceList.orEmpty().map { device ->
-                    MeshPeer(
-                        id = device.deviceAddress,
-                        label = device.deviceName.ifBlank { "Wi-Fi Direct" },
-                        kind = TransportKind.WIFI_DIRECT,
-                    )
-                }.toSet()
                 if (groupInfo?.groupFormed != true && knownDevices.isNotEmpty()) {
                     connectToFirstPeer()
                 }
@@ -289,10 +282,12 @@ class WifiDirectTransport(
             socket.tcpNoDelay = true
             outgoing[key] = DataOutputStream(socket.getOutputStream())
         }
-        _peers.value = _peers.value + MeshPeer(
-            id = key,
-            label = "Wi-Fi Direct",
-            kind = TransportKind.WIFI_DIRECT,
+        upsertPeer(
+            MeshPeer(
+                id = key,
+                label = "Wi-Fi Direct",
+                kind = TransportKind.WIFI_DIRECT,
+            ),
         )
         scope.launch { readLoop(key, socket) }
         scope.launch { repository.onLinkUp(key) }
@@ -320,6 +315,13 @@ class WifiDirectTransport(
             runCatching { socket.close() }
             _peers.value = _peers.value.filterNot { it.id == key }.toSet()
         }
+    }
+
+    private fun upsertPeer(peer: MeshPeer) {
+        val current = _peers.value
+        val previous = current.firstOrNull { it.id == peer.id }
+        val next = (current.filterNot { it.id == peer.id } + peer).toSet()
+        if (previous != peer) _peers.value = next
     }
 
     private fun closeAll() {

@@ -60,6 +60,7 @@ class ChatsViewModel(private val repository: RelayRepository) : ViewModel() {
     val contacts: StateFlow<List<Contact>> = repository.contacts
     val stats: StateFlow<RelayStats?> = repository.stats
     val peers: StateFlow<Set<MeshPeer>> = RelayRuntime.coordinator.peers
+    val nodeCount: StateFlow<Int> = RelayRuntime.coordinator.nodeCount
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()

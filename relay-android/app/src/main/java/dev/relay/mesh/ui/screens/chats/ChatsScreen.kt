@@ -117,7 +117,7 @@ fun ChatsScreen(
     val colors = LocalRelayColors.current
     val identity by vm.identity.collectAsStateWithLifecycle()
     val chats by vm.chats.collectAsStateWithLifecycle()
-    val peers by vm.peers.collectAsStateWithLifecycle()
+    val nodeCount by vm.nodeCount.collectAsStateWithLifecycle()
     val meshRunning by coordinator.running.collectAsStateWithLifecycle()
     var showMyQr by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
@@ -126,12 +126,16 @@ fun ChatsScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         permissionsOk = hasBluetoothPermissions(context)
-        if (permissionsOk) MeshForegroundService.start(context)
+        MeshForegroundService.start(context)
     }
 
     LaunchedEffect(Unit) {
+        // The update push stream lives in the same foreground service and does
+        // not need Bluetooth permissions, so start it even while the mesh
+        // permission dialog is open. BLE/Wi-Fi start themselves only when their
+        // own runtime permissions are granted.
+        MeshForegroundService.start(context)
         if (!permissionsOk) permissionLauncher.launch(requiredMeshPermissions())
-        else MeshForegroundService.start(context)
         vm.refresh()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
@@ -147,8 +151,8 @@ fun ChatsScreen(
     ) {
         Column(Modifier.fillMaxSize()) {
             ChatsHeader(
-                active = meshRunning || peers.isNotEmpty(),
-                nodeCount = peers.size,
+                active = meshRunning || nodeCount > 0,
+                nodeCount = nodeCount,
                 onStatus = { Haptics.click(view); showDiagnostics = true },
                 onMyQr = { Haptics.click(view); showMyQr = true },
                 onSettings = { Haptics.click(view); onOpenSettings() },
@@ -163,7 +167,7 @@ fun ChatsScreen(
 
             NearbyCard(
                 chat = broadcastChat,
-                nodeCount = peers.size,
+                nodeCount = nodeCount,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 onClick = {
                     Haptics.tick(view)
@@ -228,7 +232,7 @@ fun ChatsScreen(
 
     if (showDiagnostics) {
         NetworkDiagnosticsSheet(
-            nodeCount = peers.size,
+            nodeCount = nodeCount,
             onDismiss = { showDiagnostics = false },
         )
     }
@@ -735,7 +739,10 @@ private fun ScanFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NetworkDiagnosticsSheet(nodeCount: Int, onDismiss: () -> Unit) {
+private fun NetworkDiagnosticsSheet(
+    nodeCount: Int,
+    onDismiss: () -> Unit,
+) {
     val colors = LocalRelayColors.current
     val coordinator = RelayRuntime.coordinator
     val repository = RelayRuntime.repository

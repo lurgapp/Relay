@@ -28,7 +28,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         fun schedule(context: Context) {
             UpdateNotifications.ensureChannel(context)
-            val request = PeriodicWorkRequestBuilder<UpdateWorker>(6, TimeUnit.HOURS)
+            val request = PeriodicWorkRequestBuilder<UpdateWorker>(2, TimeUnit.HOURS)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(

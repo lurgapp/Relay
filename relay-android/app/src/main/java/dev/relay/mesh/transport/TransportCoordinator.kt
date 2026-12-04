@@ -12,8 +12,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -33,6 +37,27 @@ class TransportCoordinator(
     private val _peers = MutableStateFlow<Set<MeshPeer>>(emptySet())
     val peers: StateFlow<Set<MeshPeer>> = _peers.asStateFlow()
 
+    /**
+     * BLE and Wi-Fi Direct describe the same physical neighbours through two
+     * radios. BLE is the discovery plane and has exactly one row per device, so
+     * prefer it and fall back to Wi-Fi links only when BLE is unavailable.
+     * Counting the union (or max) made one phone look like several nodes when
+     * Wi-Fi reconnects left more than one socket.
+     */
+    val nodeCount: StateFlow<Int> = _peers
+        .map { peers ->
+            val bleCount = peers.count { it.kind == TransportKind.BLE }
+            if (bleCount > 0) {
+                bleCount
+            } else {
+                peers.filter { it.kind == TransportKind.WIFI_DIRECT }
+                    .map { it.id.substringBefore(':') }
+                    .distinct()
+                    .size
+            }
+        }
+        .stateIn(scope, SharingStarted.Eagerly, 0)
+
     val ble = BleTransport(context, repository)
     val wifi = WifiDirectTransport(context, repository)
 
@@ -50,10 +75,8 @@ class TransportCoordinator(
             wifi.start()
         }
         aggregator = scope.launch {
-            while (isActive) {
-                _peers.value = ble.peers.value + wifi.peers.value
-                delay(500)
-            }
+            combine(ble.peers, wifi.peers) { blePeers, wifiPeers -> blePeers + wifiPeers }
+                .collect { merged -> _peers.value = merged }
         }
         blePump = scope.launch { bleLoop() }
         wifiPump = scope.launch { wifiLoop() }
@@ -72,13 +95,13 @@ class TransportCoordinator(
     private suspend fun bleLoop() {
         while (scope.isActive && _running.value) {
             if (ble.activeLinks.value == 0) {
-                delay(600)
+                delay(2_500)
                 continue
             }
             val mtu = ble.frameMtu.value.coerceIn(64, 480)
             val packets = repository.popOutbound(mtu.toUInt(), 8u)
             if (packets.isEmpty()) {
-                delay(180)
+                delay(350)
             } else {
                 if (packets.any { it.kind == "MEDIA_CHUNK" || it.kind == "MEDIA_MANIFEST" }) {
                     wifi.upgrade()
@@ -91,12 +114,12 @@ class TransportCoordinator(
     private suspend fun wifiLoop() {
         while (scope.isActive && _running.value) {
             if (wifi.activeLinks.value == 0) {
-                delay(900)
+                delay(3_000)
                 continue
             }
             val packets = repository.popOutbound(32_768u, 24u)
             if (packets.isEmpty()) {
-                delay(120)
+                delay(350)
             } else {
                 wifi.send(packets)
             }

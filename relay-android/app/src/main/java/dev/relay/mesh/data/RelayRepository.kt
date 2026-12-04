@@ -230,10 +230,17 @@ class RelayRepository(private val context: Context) {
         val byChat = incoming.groupBy { it.chatId }
         for ((chatId, additions) in byChat) {
             val existing = next[chatId].orEmpty()
-            val merged = (existing + additions)
-                .associateBy { it.id }
-                .values
-                .sortedBy { it.timestampMs }
+            // Keep the arrival order. Sender clocks are not synchronized across
+            // an offline mesh, so re-sorting by timestamp would push a just
+            // arrived reply above messages the user already sent locally.
+            val byId = existing.associateByTo(LinkedHashMap()) { it.id }
+            val appended = ArrayList<Message>()
+            for (message in additions) {
+                if (byId.put(message.id, message) == null) {
+                    appended += message
+                }
+            }
+            val merged = existing.mapNotNull { byId[it.id] } + appended.mapNotNull { byId[it.id] }
             next[chatId] = merged
         }
         _messages.value = next

@@ -565,7 +565,9 @@ impl Database {
             "SELECT c.id,c.title,c.kind,c.last_message_preview,c.last_message_at_ms,c.unread,c.ttl,
                     (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id)
              FROM chats c
-             ORDER BY (c.kind='broadcast') DESC, c.last_message_at_ms DESC, c.title COLLATE NOCASE",
+             ORDER BY (c.kind='broadcast') DESC,
+                      COALESCE((SELECT MAX(m.rowid) FROM messages m WHERE m.chat_id=c.id), 0) DESC,
+                      c.last_message_at_ms DESC, c.title COLLATE NOCASE",
         )?;
         let mut chats = Vec::new();
         let rows = stmt.query_map([], |row| {
@@ -731,7 +733,7 @@ impl Database {
                     md.received_chunks,md.complete,md.sha256_hex
              FROM messages m LEFT JOIN media md ON md.id=m.media_id
              WHERE m.chat_id=?1 AND m.timestamp_ms < ?2
-             ORDER BY m.timestamp_ms DESC LIMIT ?3",
+             ORDER BY m.rowid DESC LIMIT ?3",
         )?;
         let rows = stmt.query_map(
             params![chat_id, cutoff, limit.clamp(1, 500)],
@@ -1387,5 +1389,55 @@ fn parse_chat_kind(value: &str) -> ChatKind {
         "group" => ChatKind::Group,
         "broadcast" => ChatKind::Broadcast,
         _ => ChatKind::Direct,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_message(id: &str, timestamp_ms: i64) -> Message {
+        Message {
+            id: id.to_string(),
+            chat_id: BROADCAST_CHAT_ID.to_string(),
+            sender_id: "peer".to_string(),
+            sender_name: "peer".to_string(),
+            kind: MessageKind::Broadcast,
+            text: id.to_string(),
+            media: None,
+            reply_to_id: None,
+            status: MessageStatus::Received,
+            is_outgoing: false,
+            timestamp_ms,
+            delivered_at_ms: None,
+            packet_id: Some(id.to_string()),
+        }
+    }
+
+    #[test]
+    fn messages_are_listed_by_arrival_order_not_sender_clock() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        // The second packet arrives later but carries an older sender clock.
+        // It must still render after the first packet, at the bottom.
+        assert!(db.insert_message(&text_message("first", 2_000), None).unwrap());
+        assert!(db.insert_message(&text_message("second", 1_000), None).unwrap());
+
+        let messages = db.list_messages(BROADCAST_CHAT_ID, 10, None).unwrap();
+        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["first", "second"]);
+    }
+
+    #[test]
+    fn chat_summary_uses_local_arrival_order_for_late_messages() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        db.insert_message(&text_message("first", 2_000), None).unwrap();
+        db.insert_message(&text_message("second", 1_000), None).unwrap();
+
+        let chats = db.list_chats("peer").unwrap();
+        let broadcast = chats
+            .iter()
+            .find(|c| c.id == BROADCAST_CHAT_ID)
+            .expect("broadcast chat");
+        assert_eq!(broadcast.last_message_preview, "second");
     }
 }
