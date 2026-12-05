@@ -223,14 +223,7 @@ impl RelayEngine {
         let mut events = EngineEvents::default();
         match step {
             1 => self.handle_noise_step1(&me, &contact, &peer_id, data)?,
-            2 => self.handle_noise_step2(
-                &me,
-                &contact,
-                &peer_id,
-                &envelope.message_id,
-                data,
-                &mut events,
-            )?,
+            2 => self.handle_noise_step2(&me, &contact, &peer_id, data, &mut events)?,
             3 => {
                 self.handle_noise_step3(&contact, peer_id, &envelope.message_id, data, &mut events)?
             }
@@ -289,7 +282,6 @@ impl RelayEngine {
         me: &Identity,
         contact: &Contact,
         peer_id: &str,
-        message_id: &str,
         data: &[u8],
         events: &mut EngineEvents,
     ) -> Result<()> {
@@ -319,13 +311,12 @@ impl RelayEngine {
                 transport: Some(transport),
             },
         );
+        let _ = self.db.clear_noise_outbox(peer_id);
         if let Err(error) = self.reencrypt_pending_direct_texts(contact) {
             events.warn(format!("could not re-encrypt queued texts: {error}"));
         }
         self.enqueue_noise_message(me, contact, peer_id, 3, reply)?;
-        if let Err(error) = self.send_ack_bootstrap(contact, &contact.direct_chat_id, message_id) {
-            events.warn(format!("could not ACK Noise handshake 2: {error}"));
-        }
+        self.flush_post_handshake_control(peer_id, contact);
         events.warn("Noise_XX session established");
         Ok(())
     }
@@ -354,17 +345,21 @@ impl RelayEngine {
             .map_err(|_| RelayError::crypto("could not enter Noise transport mode"))?;
         drop(pending);
         self.sessions.lock().insert(
-            peer_id,
+            peer_id.clone(),
             NoiseSession {
                 transport: Some(transport),
             },
         );
+        let _ = self.db.clear_noise_outbox(&peer_id);
         if let Err(error) = self.reencrypt_pending_direct_texts(contact) {
             events.warn(format!("could not re-encrypt queued texts: {error}"));
         }
-        if let Err(error) = self.send_ack_bootstrap(contact, &contact.direct_chat_id, message_id) {
+        // Both sides are now in Noise TransportState, so this ACK is encrypted
+        // with Noise (never Bootstrap).
+        if let Err(error) = self.send_ack(contact, &contact.direct_chat_id, message_id) {
             events.warn(format!("could not ACK Noise handshake 3: {error}"));
         }
+        self.flush_post_handshake_control(&peer_id, contact);
         events.warn("Noise_XX session established");
         Ok(())
     }

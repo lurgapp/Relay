@@ -808,6 +808,10 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -823,7 +827,9 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 // when the library is loaded.
 internal interface IntegrityCheckingUniffiLib : Library {
     // Integrity check functions only
-    fun uniffi_relay_core_checksum_method_relayengine_add_contact_from_qr(
+    fun uniffi_relay_core_checksum_func_verify_ed25519_signature(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_add_contact_from_qr(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_clear_relay_pool(
 ): Short
@@ -882,6 +888,8 @@ fun uniffi_relay_core_checksum_method_relayengine_pop_outbound_packets(
 fun uniffi_relay_core_checksum_method_relayengine_qr_payload(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_regenerate_identity(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_rekey_database(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_revoke_identity_with_key(
 ): Short
@@ -1030,6 +1038,8 @@ fun uniffi_relay_core_fn_method_relayengine_qr_payload(`ptr`: Pointer,uniffi_out
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_regenerate_identity(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_rekey_database(`ptr`: Pointer,`newMasterKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_revoke_identity_with_key(`ptr`: Pointer,`revocationBundle`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_revoke_message_for_everyone(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`messageId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1060,6 +1070,8 @@ fun uniffi_relay_core_fn_method_relayengine_update_nickname(`ptr`: Pointer,`nick
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_verify_contact_qr(`ptr`: Pointer,`contactUserId`: RustBuffer.ByValue,`qrPayload`: RustBuffer.ByValue,`confirmKeyChange`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_func_verify_ed25519_signature(`publicKey`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`signature`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
 fun ffi_relay_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun ffi_relay_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1186,6 +1198,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if (lib.uniffi_relay_core_checksum_func_verify_ed25519_signature() != 37203.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_add_contact_from_qr() != 18392.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1276,6 +1291,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_regenerate_identity() != 49316.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_rekey_database() != 31708.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_revoke_identity_with_key() != 23487.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1321,7 +1339,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_verify_contact_qr() != 28050.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_relay_core_checksum_constructor_relayengine_new() != 38792.toShort()) {
+    if (lib.uniffi_relay_core_checksum_constructor_relayengine_new() != 55981.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1904,6 +1922,12 @@ public interface RelayEngineInterface {
     fun `regenerateIdentity`(`nickname`: kotlin.String): IdentityInfo
     
     /**
+     * Re-encrypt the SQLCipher database and KEK session with a freshly rotated
+     * 32-byte hardware master key (e.g. after panic wipe).
+     */
+    fun `rekeyDatabase`(`newMasterKey`: kotlin.ByteArray)
+    
+    /**
      * Emergency key revocation using an offline Revocation Key bundle.
      * Generates a brand-new identity (or uses current), broadcasts a signed
      * `KeyRevocationCert` across the mesh, and marks old keys compromised.
@@ -1974,7 +1998,7 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
         this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
     }
     /**
-     * Open or create the encrypted-at-rest SQLite store protected by the
+     * Open or create the SQLCipher-encrypted SQLite store protected by the
      * 32-byte hardware-backed KEK from Android Keystore (StrongBox / TEE).
      */
     constructor(`dbPath`: kotlin.String, `mediaDir`: kotlin.String, `masterKey`: kotlin.ByteArray) :
@@ -2466,6 +2490,22 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Re-encrypt the SQLCipher database and KEK session with a freshly rotated
+     * 32-byte hardware master key (e.g. after panic wipe).
+     */
+    @Throws(RelayException::class)override fun `rekeyDatabase`(`newMasterKey`: kotlin.ByteArray)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_rekey_database(
+        it, FfiConverterByteArray.lower(`newMasterKey`),_status)
+}
+    }
+    
     
 
     
@@ -4462,4 +4502,17 @@ public object FfiConverterSequenceTypePeerReputationInfo: FfiConverterRustBuffer
         }
     }
 }
+        /**
+         * Verify a strict Ed25519 signature over `message` (used by Android for
+         * verifying signed update manifests on all API levels >= 26).
+         */ fun `verifyEd25519Signature`(`publicKey`: kotlin.ByteArray, `message`: kotlin.ByteArray, `signature`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_func_verify_ed25519_signature(
+        FfiConverterByteArray.lower(`publicKey`),FfiConverterByteArray.lower(`message`),FfiConverterByteArray.lower(`signature`),_status)
+}
+    )
+    }
+    
+
 

@@ -85,7 +85,6 @@ class BleTransport(
     )
 
     private var pruneJob: Job? = null
-    private var identityJob: Job? = null
 
     @SuppressLint("MissingPermission")
     override suspend fun start() {
@@ -96,14 +95,6 @@ class BleTransport(
         serverManager.startServer()
         _running.value = true
         discoveryController.applyPowerProfile(discoveryController.interactive)
-        identityJob = scope.launch {
-            repository.identity.collect {
-                if (!_running.value) return@collect
-                if (discoveryController.refreshLocalRouteId()) {
-                    discoveryController.restartAdvertising()
-                }
-            }
-        }
         pruneJob = scope.launch {
             while (isActive && _running.value) {
                 delay(30_000)
@@ -121,8 +112,6 @@ class BleTransport(
     override suspend fun stop() {
         _running.value = false
         discoveryController.unregisterScreenReceiver()
-        identityJob?.cancel()
-        identityJob = null
         pruneJob?.cancel()
         pruneJob = null
         discoveryController.stopDiscovery()

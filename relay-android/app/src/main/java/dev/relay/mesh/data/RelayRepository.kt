@@ -222,7 +222,9 @@ class RelayRepository(private val context: Context) {
             File(context.filesDir, "relay/media").listFiles()?.forEach { it.delete() }
             val freshKey = HardwareKeystore.rotateMasterKey(context)
             try {
-                engine.unlockSession(freshKey)
+                // Re-encrypt the SQLCipher file under the fresh Keystore-wrapped key,
+                // otherwise the next app start could not open the database.
+                engine.rekeyDatabase(freshKey)
             } finally {
                 HardwareKeystore.zeroize(freshKey)
             }

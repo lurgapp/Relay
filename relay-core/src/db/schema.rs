@@ -144,6 +144,11 @@ CREATE TABLE IF NOT EXISTS relay_pool (
     bytes BLOB NOT NULL,
     kind TEXT NOT NULL,
     ttl INTEGER NOT NULL,
+    sender_key BLOB NOT NULL DEFAULT X'',
+    routing_tag BLOB NOT NULL DEFAULT X'',
+    pow_bits INTEGER NOT NULL DEFAULT 0,
+    link_peer_id TEXT NOT NULL DEFAULT '',
+    is_trusted INTEGER NOT NULL DEFAULT 0,
     stored_at_ms INTEGER NOT NULL,
     last_sent_at_ms INTEGER,
     expires_at_ms INTEGER NOT NULL
@@ -238,6 +243,41 @@ impl Database {
             "contacts",
             "rotation_seq",
             "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        Self::ensure_column(
+            &conn,
+            "relay_pool",
+            "sender_key",
+            "BLOB NOT NULL DEFAULT X''",
+        )?;
+        Self::ensure_column(
+            &conn,
+            "relay_pool",
+            "routing_tag",
+            "BLOB NOT NULL DEFAULT X''",
+        )?;
+        Self::ensure_column(
+            &conn,
+            "relay_pool",
+            "pow_bits",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        Self::ensure_column(
+            &conn,
+            "relay_pool",
+            "link_peer_id",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        Self::ensure_column(
+            &conn,
+            "relay_pool",
+            "is_trusted",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_relay_sender ON relay_pool(sender_key);
+             CREATE INDEX IF NOT EXISTS idx_relay_tag ON relay_pool(routing_tag);
+             CREATE INDEX IF NOT EXISTS idx_relay_evict ON relay_pool(is_trusted, pow_bits, stored_at_ms);",
         )?;
         Ok(())
     }

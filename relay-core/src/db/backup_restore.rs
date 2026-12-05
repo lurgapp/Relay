@@ -41,7 +41,9 @@ impl Database {
         let mut sealed_chats = Vec::with_capacity(payload.chats.len());
         for chat in &payload.chats {
             let sealed_key = match chat.sender_key {
-                Some(ref key) => Some(self.seal_secret(format!("group:{}", chat.id).as_bytes(), key)?),
+                Some(ref key) => {
+                    Some(self.seal_secret(format!("group:{}", chat.id).as_bytes(), key)?)
+                }
                 None => None,
             };
             sealed_chats.push((chat, sealed_key));
@@ -56,7 +58,10 @@ impl Database {
 
         let mut sealed_skipped = Vec::with_capacity(payload.skipped_keys.len());
         for sk in &payload.skipped_keys {
-            let aad = format!("skip:{}:{}:{}:{}", sk.chat_id, sk.sender_id, sk.epoch, sk.msg_index);
+            let aad = format!(
+                "skip:{}:{}:{}:{}",
+                sk.chat_id, sk.sender_id, sk.epoch, sk.msg_index
+            );
             let sealed = self.seal_secret(aad.as_bytes(), &sk.message_key)?;
             sealed_skipped.push((sk, sealed));
         }

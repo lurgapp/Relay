@@ -12,7 +12,11 @@ fn encrypted_backup_export_inspect_and_import_roundtrip() {
         .set_chat_auto_delete(contact.direct_chat_id.clone(), Some(3600))
         .unwrap();
     alice
-        .send_text_message(contact.direct_chat_id.clone(), "секретный бэкап".into(), None)
+        .send_text_message(
+            contact.direct_chat_id.clone(),
+            "секретный бэкап".into(),
+            None,
+        )
         .unwrap();
     let group = alice.create_group("Отряд".into()).unwrap();
     bob.join_group_from_qr(alice.export_group_qr(group.group_id.clone()).unwrap())
@@ -75,7 +79,10 @@ fn encrypted_backup_export_inspect_and_import_roundtrip() {
 
     let contacts = restored_engine.list_contacts().unwrap();
     assert_eq!(contacts.len(), 1);
-    assert_eq!(contacts[0].user_id, bob.get_identity().unwrap().unwrap().user_id);
+    assert_eq!(
+        contacts[0].user_id,
+        bob.get_identity().unwrap().unwrap().user_id
+    );
 
     let chats = restored_engine.list_chats().unwrap();
     let restored_direct = chats
@@ -102,7 +109,10 @@ fn encrypted_backup_export_inspect_and_import_roundtrip() {
     let clean_dir = tempfile::tempdir().unwrap();
     let clean_engine = open_test_engine(&clean_dir);
     clean_engine
-        .import_backup(no_hist_path.to_string_lossy().into_owned(), "Pass123!".into())
+        .import_backup(
+            no_hist_path.to_string_lossy().into_owned(),
+            "Pass123!".into(),
+        )
         .unwrap();
     assert!(clean_engine
         .get_messages(group.group_id, 50, None)
@@ -206,7 +216,11 @@ fn revoke_message_purges_transit_relay_pool_and_recipient_db() {
 
     // 1) Transit node test: Alice sends message to Carol (transit), Bob hasn't received it yet.
     let msg1 = alice
-        .send_text_message(contact.direct_chat_id.clone(), "ошибка отправки".into(), None)
+        .send_text_message(
+            contact.direct_chat_id.clone(),
+            "ошибка отправки".into(),
+            None,
+        )
         .unwrap();
     let frames = alice.pop_outbound_packets(4096, 512).unwrap();
     for frame in frames {
@@ -299,7 +313,9 @@ fn revoke_message_purges_transit_relay_pool_and_recipient_db() {
         .unwrap();
     let mut bob_revoked = Vec::new();
     for frame in alice.pop_outbound_packets(4096, 512).unwrap() {
-        let ev = bob.on_bytes_received("alice-link".into(), frame.bytes).unwrap();
+        let ev = bob
+            .on_bytes_received("alice-link".into(), frame.bytes)
+            .unwrap();
         bob_revoked.extend(ev.revoked_message_ids);
     }
     assert!(bob_revoked.contains(&msg2.id));

@@ -92,10 +92,7 @@ impl RelayEngine {
             OUTBOX_PRIORITY_ACK,
             Some(&revoke_outbox_id),
         )?;
-        self.event_queue
-            .lock()
-            .revoked_message_ids
-            .push(message_id);
+        self.event_queue.lock().revoked_message_ids.push(message_id);
         Ok(())
     }
 }
@@ -138,10 +135,7 @@ impl RelayEngine {
         pending.retain(|item| !packet_ids.contains(&item.stored.packet_id));
     }
 
-    pub(super) fn handle_revoke_message_packet(
-        &self,
-        packet: &MeshPacket,
-    ) -> Result<EngineEvents> {
+    pub(super) fn handle_revoke_message_packet(&self, packet: &MeshPacket) -> Result<EngineEvents> {
         if packet.header.crypto != CryptoMode::SignedCleartext
             || packet.header.recipient_tag != BROADCAST_TAG
         {

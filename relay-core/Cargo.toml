@@ -38,7 +38,7 @@ sha2 = "0.10"
 blake3 = "1.5"
 hkdf = "0.12"
 zeroize = { version = "1.8", features = ["derive"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
 probabilistic-collections = "0.7"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }

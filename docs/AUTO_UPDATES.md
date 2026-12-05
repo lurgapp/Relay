@@ -3,9 +3,10 @@
 ## Поток
 
 ```
-Android → GET https://relay.lurg.pro/update.json
+Android (по нажатию кнопки) → GET https://relay.lurg.pro/update.json
         → versionCode > BuildConfig.VERSION_CODE
         → GET APK URL (immutable /download/relay-<code>-<sha>.apk)
+        → Ed25519(manifest) == RELEASE_VERIFY_KEY_ED25519
         → SHA-256 == manifest
         → FileProvider → system Package Installer
 ```
@@ -14,18 +15,27 @@ Android → GET https://relay.lurg.pro/update.json
 новое имя. `relay-latest.apk` — удобный алиас, сайт и GitHub Release содержат
 один и тот же файл.
 
-## Push
+## Ручная проверка и приватность
 
-`relay-update-push` — маленький Node SSE-сервис. Он следит за
-`/srv/releases/relay-update.json` и отправляет событие `release` каждому
-подключённому клиенту.
+Фоновых соединений с `relay.lurg.pro` по умолчанию **нет**: SSE-поток и
+`UpdateWorker` включаются только если пользователь явно включил переключатель
+«Фоновая проверка обновлений» в Настройках. Основной сценарий — кнопка
+«Проверить» в Настройках: приложение не раскрывает IP-адрес без явного действия.
 
-`MeshForegroundService` держит SSE-соединение и показывает системное
-уведомление, когда `version_code` становится больше установленного. Если
-процесс усыплён, `UpdateWorker` проверяет манифест каждые 6 часов. Это
-сознательный отказ от Firebase: никакой аккаунт и Google-зависимость не нужны,
-но «доставка» работает только пока устройство в сети и приложение не
-force-stopped.
+## Подпись манифеста (Supply Chain)
+
+`update.json` содержит поле `signature_ed25519` (hex, 64 байта) — подпись
+Ed25519 над каноническим представлением манифеста
+(`relay-update-manifest-v1` + length-prefixed поля: platform, package_name,
+version_code, version_name, title, apk_url, sha256, size_bytes,
+minimum_supported_version_code, mandatory, github_url, released_at, changelog).
+
+Клиент проверяет подпись публичным ключом `RELEASE_VERIFY_KEY_ED25519`
+(`UpdateVerifier.kt`) **до** скачивания и повторно сверяет SHA-256 файла после
+загрузки. Любое несовпадение → `SecurityException`, обновление отклоняется.
+Приватный ключ Ed25519 хранится в `/opt/lurg/secrets/relay-release/release-signing-ed25519.pem`
+(и у сборщика, вне git) и передаётся в `scripts/publish-release.sh` через
+`RELAY_RELEASE_SIGNING_KEY`.
 
 ## Публикация
 

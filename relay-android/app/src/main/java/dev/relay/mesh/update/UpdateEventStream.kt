@@ -16,8 +16,9 @@ import java.net.URL
  */
 object UpdateEventStream {
     suspend fun run(context: Context) {
+        if (!UpdateNotifications.enabled(context)) return
         var backoff = 30_000L
-        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+        while (kotlinx.coroutines.currentCoroutineContext().isActive && UpdateNotifications.enabled(context)) {
             var clean = false
             try {
                 val manifest = connectAndRead(context)
@@ -53,7 +54,11 @@ object UpdateEventStream {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) {
                     if (data.isNotEmpty()) {
-                        val manifest = runCatching { UpdateManifest.parse(data.toString()) }.getOrNull()
+                        val manifest = runCatching {
+                            UpdateManifest.parse(data.toString()).also {
+                                UpdateVerifier.verifyManifest(it)
+                            }
+                        }.getOrNull()
                         if (manifest != null && manifest.versionCode > BuildConfig.VERSION_CODE) {
                             return@withContext manifest
                         }

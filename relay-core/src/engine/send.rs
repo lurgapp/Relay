@@ -102,6 +102,20 @@ impl RelayEngine {
                 "replies in the nearby broadcast room are not supported",
             ));
         }
+        if kind == ChatKind::Direct {
+            let contact =
+                self.db
+                    .contact_for_chat(&chat_id)?
+                    .ok_or_else(|| RelayError::UnknownPeer {
+                        peer_id: chat_id.clone(),
+                    })?;
+            if !self.has_noise_transport(&contact.user_id) {
+                let _ = self.start_noise_session(&contact);
+                return Err(RelayError::SessionMissing {
+                    peer_id: contact.user_id,
+                });
+            }
+        }
         let message_id = new_message_id();
         let timestamp = now_ms();
         let ttl_sec = if kind == ChatKind::Broadcast {

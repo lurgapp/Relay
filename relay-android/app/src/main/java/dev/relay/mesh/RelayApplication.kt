@@ -20,7 +20,11 @@ class RelayApplication : Application() {
         RelayRuntime.attach(repository, coordinator)
         MessageNotifications.ensureChannel(this)
         UpdateNotifications.ensureChannel(this)
-        UpdateWorker.schedule(this)
+        if (UpdateNotifications.enabled(this)) {
+            UpdateWorker.schedule(this)
+        } else {
+            UpdateWorker.cancel(this)
+        }
     }
 }
 

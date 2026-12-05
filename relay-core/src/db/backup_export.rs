@@ -160,7 +160,11 @@ impl Database {
                 sender_key_epoch: epoch.max(0) as u64,
                 creator_id,
                 created_at_ms,
-                last_message_at_ms: if include_history { last_message_at_ms } else { 0 },
+                last_message_at_ms: if include_history {
+                    last_message_at_ms
+                } else {
+                    0
+                },
                 last_message_preview: if include_history {
                     last_message_preview
                 } else {

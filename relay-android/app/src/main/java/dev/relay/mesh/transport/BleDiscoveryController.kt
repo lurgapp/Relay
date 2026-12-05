@@ -25,7 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.security.MessageDigest
+import java.security.SecureRandom
 
 /**
  * Manages BLE advertising, scanning, screen-state power profiling,
@@ -49,6 +49,7 @@ internal class BleDiscoveryController(
         private set
     private var advertiseRetry: Job? = null
     private var scanDutyJob: Job? = null
+    private val secureRandom = SecureRandom()
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -108,13 +109,6 @@ internal class BleDiscoveryController(
         ContextCompat.registerReceiver(context, screenReceiver, screenFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    fun refreshLocalRouteId(): Boolean {
-        val updated = routeId()
-        if (updated.contentEquals(localRouteId)) return false
-        localRouteId = updated
-        return true
-    }
-
     fun unregisterScreenReceiver() {
         runCatching { context.unregisterReceiver(screenReceiver) }
     }
@@ -144,9 +138,9 @@ internal class BleDiscoveryController(
         val payload = ByteArray(10)
         payload[0] = BleTransport.PROTOCOL_FLAG.toByte()
         localRouteId.copyInto(payload, 1, 0, 8)
-        val hasBacklog = (repository.stats.value?.outboxPackets ?: 0uL) > 0uL
-        payload[9] = ((if (repository.identity.value != null) 1 else 0) or
-            (if (hasBacklog) 2 else 0)).toByte()
+        // Bootstrap BLE beacons must carry no user metadata (no identity flag,
+        // no outbox backlog flag, no device name, and no static identity hash).
+        payload[9] = 0
         val data = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .addManufacturerData(BleTransport.COMPANY_ID, payload)
@@ -242,11 +236,7 @@ internal class BleDiscoveryController(
         scanning = false
     }
 
-    fun routeId(): ByteArray {
-        val identity = repository.identity.value
-        val source = identity?.userId?.toByteArray() ?: "relay-uninitialized".toByteArray()
-        return MessageDigest.getInstance("SHA-256").digest(source).copyOf(8)
-    }
+    fun routeId(): ByteArray = ByteArray(8).also { secureRandom.nextBytes(it) }
 
     fun hasPermissions(): Boolean {
         val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

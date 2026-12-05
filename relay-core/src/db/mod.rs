@@ -20,12 +20,16 @@ mod outbox;
 mod relay;
 mod rows;
 mod schema;
+mod sqlcipher;
 mod types;
 
 #[allow(unused_imports)]
 pub use rows::media_type_str;
 #[allow(unused_imports)]
-pub use types::{StoredPacket, StoredRelayPacket, RELAY_POOL_QUOTA_BYTES};
+pub use types::{
+    RelayPacketMeta, StoredPacket, StoredRelayPacket, RELAY_POOL_PER_ENTITY_PERCENT,
+    RELAY_POOL_QUOTA_BYTES,
+};
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -39,7 +43,13 @@ impl Database {
                 std::fs::create_dir_all(parent)?;
             }
         }
+        let sqlcipher_key = sqlcipher::derive_sqlcipher_key(&kek);
+        if sqlcipher::is_plaintext_sqlite(path) {
+            sqlcipher::migrate_plaintext_to_sqlcipher(path, &sqlcipher_key)?;
+        }
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        sqlcipher::apply_sqlcipher_key(&conn, &sqlcipher_key)?;
         Self::configure(&conn)?;
         let db = Self {
             conn: Mutex::new(conn),
@@ -68,6 +78,22 @@ impl Database {
 
     pub fn unlock_kek(&self, kek: [u8; 32]) {
         *self.kek.write() = Some(Zeroizing::new(kek));
+    }
+
+    pub fn rekey_with_kek(&self, new_kek: [u8; 32]) -> Result<()> {
+        // After `panic_wipe` the session is sealed (no KEK in RAM) and every
+        // secret-bearing table is empty, so there is nothing to re-seal.
+        let old_kek = self.require_kek().ok();
+        let new_sqlcipher_key = sqlcipher::derive_sqlcipher_key(&new_kek);
+        {
+            let conn = self.conn.lock();
+            if let Some(old_kek) = old_kek.as_ref() {
+                sqlcipher::rekey_sealed_secrets(&conn, old_kek, &new_kek)?;
+            }
+            sqlcipher::rekey_sqlcipher(&conn, &new_sqlcipher_key)?;
+        }
+        *self.kek.write() = Some(Zeroizing::new(new_kek));
+        Ok(())
     }
 
     fn require_kek(&self) -> Result<Zeroizing<[u8; 32]>> {

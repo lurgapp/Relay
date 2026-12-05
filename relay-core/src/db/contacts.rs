@@ -229,6 +229,31 @@ impl Database {
         conn.execute("PRAGMA foreign_keys=OFF", [])?;
         let res = (|| -> Result<()> {
             let tx = conn.unchecked_transaction()?;
+            if old_user_id != new_user_id {
+                if let Some(temp_chat_id) = tx
+                    .query_row(
+                        "SELECT direct_chat_id FROM contacts WHERE user_id=?1 OR id=?1 LIMIT 1",
+                        params![new_user_id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?
+                {
+                    tx.execute(
+                        "DELETE FROM contacts WHERE user_id=?1 OR id=?1",
+                        params![new_user_id],
+                    )?;
+                    if temp_chat_id != old_chat_id {
+                        let msg_count: i64 = tx.query_row(
+                            "SELECT COUNT(*) FROM messages WHERE chat_id=?1",
+                            params![temp_chat_id],
+                            |r| r.get(0),
+                        )?;
+                        if msg_count == 0 {
+                            tx.execute("DELETE FROM chats WHERE id=?1", params![temp_chat_id])?;
+                        }
+                    }
+                }
+            }
             tx.execute(
                 "UPDATE contacts SET
                     id=?2,

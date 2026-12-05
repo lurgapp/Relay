@@ -4,27 +4,24 @@ use crate::error::Result;
 use crate::models::{now_ms, PeerReputationInfo};
 
 use super::rows::blob_id;
-use super::types::StoredRelayPacket;
+use super::types::{RelayPacketMeta, StoredRelayPacket, RELAY_POOL_PER_ENTITY_PERCENT};
 use super::Database;
 
 impl Database {
-    pub fn store_relay_packet(
-        &self,
-        packet_id: &[u8; 16],
-        bytes: &[u8],
-        kind: &str,
-        ttl: u8,
-        quota_bytes: u64,
-        expires_at_ms: i64,
-    ) -> Result<bool> {
-        if bytes.len() as u64 > quota_bytes {
+    pub fn store_relay_packet(&self, meta: RelayPacketMeta<'_>) -> Result<bool> {
+        let incoming_len = meta.bytes.len() as u64;
+        let per_entity_quota = meta
+            .quota_bytes
+            .saturating_mul(RELAY_POOL_PER_ENTITY_PERCENT)
+            / 100;
+        if incoming_len > meta.quota_bytes || incoming_len > per_entity_quota {
             return Ok(false);
         }
         let conn = self.conn.lock();
         let already: bool = conn
             .query_row(
                 "SELECT 1 FROM relay_pool WHERE packet_id=?1",
-                params![packet_id.to_vec()],
+                params![meta.packet_id.as_slice()],
                 |_| Ok(true),
             )
             .optional()?
@@ -32,22 +29,96 @@ impl Database {
         if already {
             return Ok(false);
         }
+        let now = now_ms();
         let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM relay_pool WHERE expires_at_ms <= ?1",
+            params![now],
+        )?;
+
+        let sender_bytes: u64 = tx.query_row(
+            "SELECT COALESCE(SUM(LENGTH(bytes)),0) FROM relay_pool WHERE sender_key=?1",
+            params![meta.sender_ed25519.as_slice()],
+            |row| row.get::<_, i64>(0),
+        )? as u64;
+        if sender_bytes + incoming_len > per_entity_quota {
+            return Ok(false);
+        }
+
+        let tag_bytes: u64 = tx.query_row(
+            "SELECT COALESCE(SUM(LENGTH(bytes)),0) FROM relay_pool WHERE routing_tag=?1",
+            params![meta.routing_tag.as_slice()],
+            |row| row.get::<_, i64>(0),
+        )? as u64;
+        if tag_bytes + incoming_len > per_entity_quota {
+            return Ok(false);
+        }
+
+        let trusted_contact: bool = tx
+            .query_row(
+                "SELECT 1 FROM contacts WHERE ed_public=?1 AND verified=1 AND revoked=0 LIMIT 1",
+                params![meta.sender_ed25519.as_slice()],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        let group_id = hex::encode(meta.routing_tag);
+        let trusted_group: bool = meta.kind == "GROUP_MESSAGE"
+            && tx
+                .query_row(
+                    "SELECT 1 FROM chats WHERE id=?1 AND kind='group' LIMIT 1",
+                    params![group_id],
+                    |_| Ok(true),
+                )
+                .optional()?
+                .unwrap_or(false);
+        let is_trusted: i32 = if trusted_contact || trusted_group {
+            1
+        } else {
+            0
+        };
+
+        let incoming_score: f64 = tx
+            .query_row(
+                "SELECT score FROM peer_reputation WHERE peer_id=?1",
+                params![meta.link_peer_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0.6);
+
         let mut total: u64 = tx.query_row(
             "SELECT COALESCE(SUM(LENGTH(bytes)),0) FROM relay_pool",
             [],
             |row| row.get::<_, i64>(0),
         )? as u64;
-        while total + bytes.len() as u64 > quota_bytes {
-            let oldest: Option<Vec<u8>> = tx
+        while total + incoming_len > meta.quota_bytes {
+            let candidate: Option<(Vec<u8>, u32, f64)> = tx
                 .query_row(
-                    "SELECT packet_id FROM relay_pool ORDER BY stored_at_ms ASC LIMIT 1",
+                    "SELECT r.packet_id, r.pow_bits, COALESCE(p.score, 0.6)
+                     FROM relay_pool r
+                     LEFT JOIN peer_reputation p ON p.peer_id = r.link_peer_id
+                     WHERE r.is_trusted = 0
+                     ORDER BY r.pow_bits ASC, COALESCE(p.score, 0.6) ASC, r.stored_at_ms ASC
+                     LIMIT 1",
                     [],
-                    |row| row.get(0),
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get::<_, i64>(1)?.max(0) as u32,
+                            row.get(2)?,
+                        ))
+                    },
                 )
                 .optional()?;
-            match oldest {
-                Some(id) => {
+            match candidate {
+                Some((id, cand_pow, cand_score)) => {
+                    if is_trusted == 0
+                        && (cand_pow > meta.pow_bits
+                            || (cand_pow == meta.pow_bits && cand_score > incoming_score))
+                    {
+                        return Ok(false);
+                    }
                     tx.execute("DELETE FROM relay_pool WHERE packet_id=?1", params![id])?;
                     // Recompute from the database rather than trusting an
                     // arithmetic estimate after deletes.
@@ -57,20 +128,25 @@ impl Database {
                         |row| row.get::<_, i64>(0),
                     )? as u64;
                 }
-                None => break,
+                None => return Ok(false),
             }
         }
         tx.execute(
             "INSERT OR IGNORE INTO relay_pool
-                (packet_id,bytes,kind,ttl,stored_at_ms,last_sent_at_ms,expires_at_ms)
-             VALUES (?1,?2,?3,?4,?5,NULL,?6)",
+                (packet_id,bytes,kind,ttl,sender_key,routing_tag,pow_bits,link_peer_id,is_trusted,stored_at_ms,last_sent_at_ms,expires_at_ms)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,NULL,?11)",
             params![
-                packet_id.to_vec(),
-                bytes,
-                kind,
-                ttl as i32,
-                now_ms(),
-                expires_at_ms
+                meta.packet_id.as_slice(),
+                meta.bytes,
+                meta.kind,
+                meta.ttl as i32,
+                meta.sender_ed25519.as_slice(),
+                meta.routing_tag.as_slice(),
+                meta.pow_bits as i64,
+                meta.link_peer_id,
+                is_trusted,
+                now,
+                meta.expires_at_ms
             ],
         )?;
         tx.commit()?;

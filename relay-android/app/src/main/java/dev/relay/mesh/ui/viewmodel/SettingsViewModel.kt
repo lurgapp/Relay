@@ -8,6 +8,7 @@ import dev.relay.mesh.RelayRuntime
 import dev.relay.mesh.update.UpdateManifest
 import dev.relay.mesh.update.UpdateNotifications
 import dev.relay.mesh.update.UpdateRepository
+import dev.relay.mesh.update.UpdateWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,7 +45,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val websiteUrl: String = BuildConfig.WEBSITE_URL
 
     init {
-        checkForUpdates(manual = false)
         viewModelScope.launch {
             runCatching { RelayRuntime.repository.fingerprint() }.onSuccess { _fingerprint.value = it }
         }
@@ -104,7 +104,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
-        UpdateNotifications.setEnabled(getApplication(), enabled)
+        val context = getApplication<Application>()
+        UpdateNotifications.setEnabled(context, enabled)
+        if (enabled) {
+            UpdateWorker.schedule(context)
+        } else {
+            UpdateWorker.cancel(context)
+        }
         _notifications.value = enabled
     }
 

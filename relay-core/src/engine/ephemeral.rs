@@ -243,12 +243,9 @@ impl RelayEngine {
                 }
             }
         }
-        let armed = self.db.arm_messages_self_destruct(
-            &expected_chat_id,
-            message_ids,
-            now,
-            Some(true),
-        )?;
+        let armed =
+            self.db
+                .arm_messages_self_destruct(&expected_chat_id, message_ids, now, Some(true))?;
         events.messages.extend(armed);
         Ok(events)
     }
@@ -326,9 +323,9 @@ impl RelayEngine {
                 }
             }
         }
-        let armed =
-            self.db
-                .arm_messages_self_destruct(group_id, message_ids, now, Some(true))?;
+        let armed = self
+            .db
+            .arm_messages_self_destruct(group_id, message_ids, now, Some(true))?;
         events.messages.extend(armed);
         Ok(())
     }

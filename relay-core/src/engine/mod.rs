@@ -28,6 +28,7 @@ mod key_events;
 mod noise;
 mod outbound;
 mod radio_io;
+mod rate_limit;
 mod revoke;
 mod send;
 mod send_media;
@@ -122,6 +123,8 @@ pub struct RelayEngine {
     inbound_timestamps: Mutex<VecDeque<std::time::Instant>>,
     spray_history: Mutex<HashMap<[u8; 16], HashSet<String>>>,
     last_group_presence_at: Mutex<HashMap<String, std::time::Instant>>,
+    pending_key_rotations: Mutex<HashSet<String>>,
+    pending_key_revocations: Mutex<HashMap<String, crate::models::KeyRevocationCert>>,
     event_queue: Mutex<EngineEvents>,
     pow_difficulty: AtomicU32,
     transit_pow_difficulty: AtomicU32,
@@ -133,10 +136,60 @@ pub struct RelayEngine {
 
 #[uniffi::export]
 impl RelayEngine {
-    /// Open or create the encrypted-at-rest SQLite store protected by the
+    /// Open or create the SQLCipher-encrypted SQLite store protected by the
     /// 32-byte hardware-backed KEK from Android Keystore (StrongBox / TEE).
     #[uniffi::constructor]
     pub fn new(db_path: String, media_dir: String, master_key: Vec<u8>) -> Result<Arc<Self>> {
+        Self::open(db_path, media_dir, Zeroizing::new(master_key))
+    }
+
+    /// Lock the active session, wiping decrypted keys and KEK from RAM.
+    pub fn seal_session(&self) {
+        *self.identity.write() = None;
+        self.db.lock_kek();
+        self.sessions.lock().clear();
+        self.pending_handshakes.lock().clear();
+    }
+
+    /// Unlock the session with the hardware-backed 32-byte KEK.
+    pub fn unlock_session(&self, master_key: Vec<u8>) -> Result<()> {
+        let master_key = Zeroizing::new(master_key);
+        if master_key.len() != 32 {
+            return Err(RelayError::crypto("hardware master key must be 32 bytes"));
+        }
+        let mut kek = Zeroizing::new([0u8; 32]);
+        kek.copy_from_slice(&master_key);
+        self.db.unlock_kek(*kek);
+        let identity = self.db.load_identity()?.map(Arc::new);
+        *self.identity.write() = identity;
+        Ok(())
+    }
+
+    /// Re-encrypt the SQLCipher database and KEK session with a freshly rotated
+    /// 32-byte hardware master key (e.g. after panic wipe).
+    pub fn rekey_database(&self, new_master_key: Vec<u8>) -> Result<()> {
+        let new_master_key = Zeroizing::new(new_master_key);
+        if new_master_key.len() != 32 {
+            return Err(RelayError::crypto("hardware master key must be 32 bytes"));
+        }
+        let mut kek = Zeroizing::new([0u8; 32]);
+        kek.copy_from_slice(&new_master_key);
+        self.db.rekey_with_kek(*kek)?;
+        let identity = self.db.load_identity()?.map(Arc::new);
+        *self.identity.write() = identity;
+        Ok(())
+    }
+}
+
+// Private implementation details are deliberately kept out of the UniFFI
+// export block. UniFFI treats every method in an exported impl as FFI surface.
+impl RelayEngine {
+    /// Open or create the encrypted SQLCipher store using a zeroizing master key.
+    pub fn open(
+        db_path: String,
+        media_dir: String,
+        master_key: Zeroizing<Vec<u8>>,
+    ) -> Result<Arc<Self>> {
         if db_path.trim().is_empty() {
             return Err(RelayError::invalid("database path is empty"));
         }
@@ -167,6 +220,8 @@ impl RelayEngine {
             inbound_timestamps: Mutex::new(VecDeque::new()),
             spray_history: Mutex::new(HashMap::new()),
             last_group_presence_at: Mutex::new(HashMap::new()),
+            pending_key_rotations: Mutex::new(HashSet::new()),
+            pending_key_revocations: Mutex::new(HashMap::new()),
             event_queue: Mutex::new(EngineEvents::default()),
             pow_difficulty: AtomicU32::new(POW_DIFFICULTY_BITS),
             transit_pow_difficulty: AtomicU32::new(POW_BASE_DIFFICULTY_BITS),
@@ -187,7 +242,9 @@ impl RelayEngine {
                     return;
                 };
                 while !*stopped {
-                    let Ok((next_guard, _)) = cvar.wait_timeout(stopped, std::time::Duration::from_secs(5)) else {
+                    let Ok((next_guard, _)) =
+                        cvar.wait_timeout(stopped, std::time::Duration::from_secs(5))
+                    else {
                         break;
                     };
                     stopped = next_guard;
@@ -203,32 +260,6 @@ impl RelayEngine {
             });
         Ok(engine)
     }
-
-    /// Lock the active session, wiping decrypted keys and KEK from RAM.
-    pub fn seal_session(&self) {
-        *self.identity.write() = None;
-        self.db.lock_kek();
-        self.sessions.lock().clear();
-        self.pending_handshakes.lock().clear();
-    }
-
-    /// Unlock the session with the hardware-backed 32-byte KEK.
-    pub fn unlock_session(&self, master_key: Vec<u8>) -> Result<()> {
-        if master_key.len() != 32 {
-            return Err(RelayError::crypto("hardware master key must be 32 bytes"));
-        }
-        let mut kek = Zeroizing::new([0u8; 32]);
-        kek.copy_from_slice(&master_key);
-        self.db.unlock_kek(*kek);
-        let identity = self.db.load_identity()?.map(Arc::new);
-        *self.identity.write() = identity;
-        Ok(())
-    }
-}
-
-// Private implementation details are deliberately kept out of the UniFFI
-// export block. UniFFI treats every method in an exported impl as FFI surface.
-impl RelayEngine {
     // ------------------------------------------------------------------
     // Internal: identity and packet construction
     // ------------------------------------------------------------------

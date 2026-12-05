@@ -125,7 +125,9 @@ impl RelayEngine {
 
         if let Some(updated_contact) = self.db.get_contact(&new_user_id)? {
             let _ = self.send_ack(&updated_contact, &new_chat_id, &envelope.message_id);
-            let _ = self.start_noise_session(&updated_contact);
+            if !self.has_noise_transport(&new_user_id) {
+                let _ = self.start_noise_session(&updated_contact);
+            }
         }
         Ok(events)
     }

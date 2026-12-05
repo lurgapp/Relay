@@ -334,6 +334,7 @@ fn adaptive_pow_and_spray_reputation_work() {
     let contact = alice
         .add_contact_from_qr(bob.qr_payload().unwrap())
         .unwrap();
+    exchange(&alice, &bob);
     alice.db.record_peer_ack_or_progress("peer-good-1").unwrap();
     alice.db.record_peer_ack_or_progress("peer-good-2").unwrap();
     alice.db.record_peer_ack_or_progress("peer-good-3").unwrap();

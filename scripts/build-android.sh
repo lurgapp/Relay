@@ -14,6 +14,8 @@ fi
 
 export ANDROID_NDK_HOME="$NDK"
 export PATH="$HOME/.cargo/bin:$PATH"
+# SQLCipher links a vendored OpenSSL; see the wrapper for the x86_64 no-asm hook.
+export OPENSSL_SRC_PERL="$ROOT/scripts/openssl-perl-wrapper.sh"
 
 command -v cargo >/dev/null || { echo "cargo is required" >&2; exit 1; }
 command -v cargo-ndk >/dev/null || { echo "cargo-ndk is required: cargo install cargo-ndk" >&2; exit 1; }

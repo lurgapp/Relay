@@ -217,6 +217,23 @@ pub fn verify_packet_signature(packet: &MeshPacket) -> Result<()> {
         .map_err(|_| RelayError::crypto("packet signature verification failed"))
 }
 
+/// Verify a strict Ed25519 signature over `message` (used by Android for
+/// verifying signed update manifests on all API levels >= 26).
+#[uniffi::export]
+pub fn verify_ed25519_signature(public_key: Vec<u8>, message: Vec<u8>, signature: Vec<u8>) -> bool {
+    let Ok(pk_bytes): std::result::Result<[u8; 32], _> = public_key.try_into() else {
+        return false;
+    };
+    let Ok(sig_bytes): std::result::Result<[u8; 64], _> = signature.try_into() else {
+        return false;
+    };
+    let Ok(vk) = VerifyingKey::from_bytes(&pk_bytes) else {
+        return false;
+    };
+    let sig = Signature::from_bytes(&sig_bytes);
+    vk.verify_strict(&message, &sig).is_ok()
+}
+
 pub fn sign_packet(
     header: PacketHeader,
     payload: Vec<u8>,

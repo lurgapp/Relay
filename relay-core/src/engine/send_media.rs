@@ -42,6 +42,20 @@ impl RelayEngine {
                 "media cannot be broadcast to the nearby room; use a direct chat",
             ));
         }
+        if kind == ChatKind::Direct {
+            let contact =
+                self.db
+                    .contact_for_chat(&chat_id)?
+                    .ok_or_else(|| RelayError::UnknownPeer {
+                        peer_id: chat_id.clone(),
+                    })?;
+            if !self.has_noise_transport(&contact.user_id) {
+                let _ = self.start_noise_session(&contact);
+                return Err(RelayError::SessionMissing {
+                    peer_id: contact.user_id,
+                });
+            }
+        }
         let path = PathBuf::from(&file_path);
         let metadata = std::fs::metadata(&path)?;
         if !metadata.is_file() {

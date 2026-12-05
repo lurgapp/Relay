@@ -5,7 +5,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
 use crate::crypto::{self, derive_bootstrap_key, routing_tag, JITTER_MAX_MS, JITTER_MIN_MS};
-use crate::db::StoredPacket;
+use crate::db::{RelayPacketMeta, StoredPacket};
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{
@@ -60,7 +60,12 @@ impl RelayEngine {
         selected
     }
 
-    pub(super) fn store_relay(&self, packet: &MeshPacket, ttl: u8) -> Result<()> {
+    pub(super) fn store_relay(
+        &self,
+        packet: &MeshPacket,
+        ttl: u8,
+        link_peer_id: &str,
+    ) -> Result<()> {
         if !self.relay_enabled.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -71,14 +76,19 @@ impl RelayEngine {
             .header
             .expires_at_ms
             .min(now_ms() + RELAY_RETENTION_MS);
-        self.db.store_relay_packet(
-            &packet.header.packet_id,
-            &bytes,
-            packet.header.kind.as_str(),
+        let pow_bits = crypto::count_leading_zero_bits(&crypto::packet_pow_hash(packet));
+        self.db.store_relay_packet(RelayPacketMeta {
+            packet_id: &packet.header.packet_id,
+            bytes: &bytes,
+            kind: packet.header.kind.as_str(),
             ttl,
-            crate::db::RELAY_POOL_QUOTA_BYTES,
-            expires,
-        )?;
+            sender_ed25519: &packet.header.sender_ed25519,
+            routing_tag: &packet.header.recipient_tag,
+            pow_bits,
+            link_peer_id,
+            quota_bytes: crate::db::RELAY_POOL_QUOTA_BYTES,
+            expires_at_ms: expires,
+        })?;
         Ok(())
     }
 
@@ -131,6 +141,24 @@ impl RelayEngine {
         {
             let mut pending = self.pending_frames.lock();
             for packet in stored {
+                let wire = match MeshPacket::decode(&packet.bytes) {
+                    Ok(w) => w,
+                    Err(_) => {
+                        self.db.delete_outbox_packet(&packet.packet_id)?;
+                        continue;
+                    }
+                };
+                if packet.peer_id != "*" && packet.kind != "NOISE" {
+                    if wire.header.crypto == CryptoMode::Bootstrap {
+                        self.db.delete_outbox_packet(&packet.packet_id)?;
+                        continue;
+                    }
+                    if wire.header.crypto == CryptoMode::Noise
+                        && !self.has_noise_transport(&packet.peer_id)
+                    {
+                        continue;
+                    }
+                }
                 let delete_after_pop = packet.kind == "ACK"
                     || (packet.kind == "READ_RECEIPT" && packet.attempts >= 3)
                     || (packet.kind == "SET_AUTO_DELETE" && packet.attempts >= 5)
@@ -260,7 +288,14 @@ impl RelayEngine {
         let ephemeral_public = PublicKey::from(&ephemeral);
         let shared = ephemeral.diffie_hellman(&recipient_public);
         let tag = routing_tag(&shared);
-        let use_noise = !force_bootstrap && self.has_noise_transport(&recipient.user_id);
+        let is_noise_handshake = kind == WireKind::NoiseHandshake;
+        if !is_noise_handshake && (force_bootstrap || !self.has_noise_transport(&recipient.user_id))
+        {
+            return Err(RelayError::SessionMissing {
+                peer_id: recipient.user_id.clone(),
+            });
+        }
+        let use_noise = !is_noise_handshake;
         let crypto_mode = if use_noise {
             CryptoMode::Noise
         } else {

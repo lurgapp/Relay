@@ -51,8 +51,8 @@
           </div>
           <p class="release-line">
             <span>Android 8.0+</span><span class="dot">·</span>
-            <span id="version">1.6.0</span><span class="dot">·</span>
-            <span id="size">26.5 МБ</span><span class="dot">·</span>
+            <span id="version">1.7.0</span><span class="dot">·</span>
+            <span id="size">38.6 МБ</span><span class="dot">·</span>
             <button class="sha" id="sha-copy" type="button" title="Скопировать SHA-256"><span id="sha">SHA-256</span></button>
           </p>
         </div>
@@ -160,7 +160,9 @@
             <li>Foreground service для эфира в фоне</li>
             <li>Локальные push-уведомления в стиле Telegram (MessagingStyle, цветные аватары, Direct Reply из шторки и переход к сообщению)</li>
             <li>Приватные офлайн-группы по QR-коду с Forward Secrecy (Symmetric Hash Ratchet на <code>BLAKE3_KDF</code>, TTL 5, смена эпохи, выход и автоудаление пустой группы)</li>
-            <li>Аппаратная защита ключей в Android Keystore / StrongBox, затирание RAM (<code>zeroize</code>), cross-signing ротация ключей и оффлайн-ключ экстренного отзыва</li>
+            <li>Аппаратная защита ключей в Android Keystore / StrongBox, полное шифрование SQLite через SQLCipher, затирание RAM (<code>zeroize</code>), cross-signing ротация ключей и оффлайн-ключ экстренного отзыва</li>
+            <li>Строгая изоляция рукопожатия <code>Noise_XX</code> (запрет прикладных кадров до <code>TransportState</code>), анонимные BLE-маяки без метаданных и anti-flood квота 5% в <code>relay_pool</code></li>
+            <li>Криптографическая проверка обновлений по встроенному ключу <code>Ed25519</code> + SHA-256 и отключение фонового сетевого трафика по умолчанию</li>
             <li>Зашифрованный оффлайн-бэкап <code>.relaybackup</code> на базе Argon2id + zstd + ChaCha20-Poly1305 с восстановлением с экрана входа</li>
             <li>Исчезающие сообщения с запуском таймера по прочтению (<code>READ_RECEIPT</code>) и криптографический отзыв пакетов <code>REVOKE_MSG</code> с очисткой <code>relay_pool</code></li>
             <li>ISO/IEC 7816-4 padding (256–65536 Б), случайный джиттер 50–400 мс, адаптивный PoW 14–20 бит и K=3 spray по репутации соседей</li>
@@ -245,7 +247,7 @@
           </div>
         </div>
         <dl class="download-meta">
-          <div><dt>Версия</dt><dd id="download-version">1.6.0</dd></div>
+          <div><dt>Версия</dt><dd id="download-version">1.7.0</dd></div>
           <div><dt>Файл</dt><dd id="download-file">relay-latest.apk</dd></div>
           <div><dt>Размер</dt><dd id="download-size">—</dd></div>
           <div><dt>SHA-256</dt><dd class="mono" id="download-sha">—</dd></div>

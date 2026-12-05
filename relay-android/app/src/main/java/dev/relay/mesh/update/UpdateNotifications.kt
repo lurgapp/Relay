@@ -18,7 +18,7 @@ object UpdateNotifications {
     const val CHANNEL_ID = "relay_updates"
     private const val NOTIFICATION_ID = 0x524550
     const val PREFS = "relay_updates"
-    const val KEY_ENABLED = "notifications_enabled"
+    const val KEY_BACKGROUND_CHECKS = "background_checks_enabled"
     const val KEY_LAST_NOTIFIED = "last_notified_version"
 
     fun ensureChannel(context: Context) {
@@ -38,11 +38,11 @@ object UpdateNotifications {
 
     fun enabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, true)
+            .getBoolean(KEY_BACKGROUND_CHECKS, false)
 
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_ENABLED, enabled).apply()
+            .edit().putBoolean(KEY_BACKGROUND_CHECKS, enabled).apply()
     }
 
     fun notifyAvailable(context: Context, manifest: UpdateManifest) {

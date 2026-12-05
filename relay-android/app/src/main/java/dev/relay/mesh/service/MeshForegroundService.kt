@@ -63,11 +63,14 @@ class MeshForegroundService : Service() {
         }
         startForeground(NOTIFICATION_ID, buildNotification(0))
         UpdateNotifications.ensureChannel(this)
-        if (updatePushJob == null) {
+        if (UpdateNotifications.enabled(this) && updatePushJob == null) {
             updatePushJob = scope.launch {
                 delay(3_000)
                 UpdateEventStream.run(applicationContext)
             }
+        } else if (!UpdateNotifications.enabled(this)) {
+            updatePushJob?.cancel()
+            updatePushJob = null
         }
         if (notificationsJob == null) {
             notificationsJob = scope.launch {

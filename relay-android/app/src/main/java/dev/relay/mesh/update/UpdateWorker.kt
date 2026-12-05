@@ -37,5 +37,9 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 request,
             )
         }
+
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_NAME)
+        }
     }
 }

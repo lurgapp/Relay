@@ -7,8 +7,8 @@ use crate::identity::{
     direct_chat_id, normalize_nickname, parse_revocation_bundle, sign_revocation_cert, Identity,
 };
 use crate::models::{
-    ChatMigration, EngineEvents, EnvelopeBody, GroupMessageContent, IdentityInfo, Message,
-    MessageKind, MessageStatus, WireKind, OUTBOX_PRIORITY_ACK,
+    now_ms, ChatMigration, Contact, EngineEvents, EnvelopeBody, GroupMessageContent, IdentityInfo,
+    Message, MessageKind, MessageStatus, WireKind, OUTBOX_PRIORITY_ACK,
 };
 
 use super::RelayEngine;
@@ -105,24 +105,13 @@ impl RelayEngine {
         self.pending_handshakes.lock().clear();
         self.noise_recovery_at.lock().clear();
 
-        let chain = self.db.list_rotation_certs()?;
         let contacts = self.db.list_contacts()?;
         for contact in &contacts {
             let new_chat_id = direct_chat_id(&new_identity.user_id(), &contact.user_id);
-            let msg_id = format!("rot:{}:{}", cert.seq, uuid::Uuid::new_v4());
-            let _ = self.queue_direct_envelope(
-                contact,
-                &new_chat_id,
-                &msg_id,
-                cert.rotated_at_ms,
-                WireKind::KeyRotation,
-                EnvelopeBody::KeyRotation {
-                    cert: cert.clone(),
-                    chain: chain.clone(),
-                },
-                7,
-                true,
-            );
+            self.pending_key_rotations
+                .lock()
+                .insert(contact.user_id.clone());
+            let _ = self.start_noise_session(contact);
             if self.db.chat_kind(&new_chat_id).is_ok() {
                 let sys = Message {
                     id: format!("sysrot:{}:{}", cert.seq, contact.user_id),
@@ -271,17 +260,10 @@ impl RelayEngine {
         )?;
 
         for contact in self.db.list_contacts()? {
-            let msg_id = format!("revoke:{}:{}", contact.user_id, uuid::Uuid::new_v4());
-            let _ = self.queue_direct_envelope(
-                &contact,
-                &contact.direct_chat_id,
-                &msg_id,
-                cert.revoked_at_ms,
-                WireKind::KeyRevocation,
-                EnvelopeBody::KeyRevocation { cert: cert.clone() },
-                7,
-                true,
-            );
+            self.pending_key_revocations
+                .lock()
+                .insert(contact.user_id.clone(), cert.clone());
+            let _ = self.start_noise_session(&contact);
         }
 
         for group_id in self.db.list_group_ids()? {
@@ -316,7 +298,47 @@ impl RelayEngine {
         self.inbound_timestamps.lock().clear();
         self.last_group_presence_at.lock().clear();
         self.bloom.lock().clear();
+        self.pending_key_rotations.lock().clear();
+        self.pending_key_revocations.lock().clear();
         *self.event_queue.lock() = EngineEvents::default();
         Ok(())
+    }
+}
+
+impl RelayEngine {
+    pub(super) fn flush_post_handshake_control(&self, peer_id: &str, contact: &Contact) {
+        if self.pending_key_rotations.lock().remove(peer_id) {
+            if let Ok(chain) = self.db.list_rotation_certs() {
+                if let Some(cert) = chain.last().cloned() {
+                    if let Ok(me) = self.require_identity() {
+                        let chat_id = direct_chat_id(&me.user_id(), peer_id);
+                        let msg_id = format!("rot:{}:{}", cert.seq, uuid::Uuid::new_v4());
+                        let _ = self.queue_direct_envelope(
+                            contact,
+                            &chat_id,
+                            &msg_id,
+                            cert.rotated_at_ms,
+                            WireKind::KeyRotation,
+                            EnvelopeBody::KeyRotation { cert, chain },
+                            7,
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(cert) = self.pending_key_revocations.lock().remove(peer_id) {
+            let msg_id = format!("revoke:{}:{}", contact.user_id, uuid::Uuid::new_v4());
+            let _ = self.queue_direct_envelope(
+                contact,
+                &contact.direct_chat_id,
+                &msg_id,
+                now_ms(),
+                WireKind::KeyRevocation,
+                EnvelopeBody::KeyRevocation { cert },
+                7,
+                false,
+            );
+        }
     }
 }

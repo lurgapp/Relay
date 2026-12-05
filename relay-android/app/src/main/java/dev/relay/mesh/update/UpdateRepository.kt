@@ -39,6 +39,11 @@ class UpdateRepository {
             val manifest = UpdateManifest.parse(body)
             require(manifest.platform == "android") { "Неверная платформа обновления" }
             require(manifest.packageName == BuildConfig.APPLICATION_ID) { "Обновление для другого приложения" }
+            require(manifest.apkUrl.startsWith("https://")) { "Небезопасный URL обновления" }
+            require(manifest.sha256.length == 64 && manifest.sha256.all { it in '0'..'9' || it in 'a'..'f' }) {
+                "Некорректный SHA-256 в манифесте"
+            }
+            UpdateVerifier.verifyManifest(manifest)
             manifest
         } finally {
             connection.disconnect()
@@ -46,6 +51,8 @@ class UpdateRepository {
     }
 
     suspend fun download(context: Context, manifest: UpdateManifest): File = withContext(Dispatchers.IO) {
+        UpdateVerifier.verifyManifest(manifest)
+        require(manifest.apkUrl.startsWith("https://")) { "Небезопасный URL загрузки APK" }
         val directory = File(context.getExternalFilesDir(null) ?: context.filesDir, "updates").apply { mkdirs() }
         directory.listFiles()?.forEach { it.delete() }
         val target = File(directory, "relay-${manifest.versionCode}-${UUID.randomUUID()}.apk")
@@ -81,7 +88,7 @@ class UpdateRepository {
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
             if (actual != manifest.sha256) {
                 temporary.delete()
-                throw IllegalStateException("SHA-256 APK не совпадает. Загрузка отменена.")
+                throw SecurityException("SHA-256 APK не совпадает. Загрузка отклонена.")
             }
             if (manifest.sizeBytes > 0 && written != manifest.sizeBytes) {
                 temporary.delete()

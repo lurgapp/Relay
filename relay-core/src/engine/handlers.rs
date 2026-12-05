@@ -321,28 +321,6 @@ impl RelayEngine {
         chat_id: &str,
         message_id: &str,
     ) -> Result<()> {
-        self.send_ack_mode(contact, chat_id, message_id, false)
-    }
-
-    pub(super) fn send_ack_bootstrap(
-        &self,
-        contact: &Contact,
-        chat_id: &str,
-        message_id: &str,
-    ) -> Result<()> {
-        if !self.ack_enabled.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        self.send_ack_mode(contact, chat_id, message_id, true)
-    }
-
-    fn send_ack_mode(
-        &self,
-        contact: &Contact,
-        chat_id: &str,
-        message_id: &str,
-        force_bootstrap: bool,
-    ) -> Result<()> {
         let body = EnvelopeBody::Ack {
             ack_for_message_id: message_id.to_string(),
         };
@@ -354,7 +332,7 @@ impl RelayEngine {
             WireKind::Ack,
             body,
             7,
-            force_bootstrap,
+            false,
         )?;
         Ok(())
     }

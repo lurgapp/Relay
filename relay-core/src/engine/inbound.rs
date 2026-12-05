@@ -3,21 +3,14 @@ use std::sync::atomic::Ordering;
 use x25519_dalek::PublicKey;
 use zeroize::Zeroizing;
 
-use crate::crypto::{
-    self, derive_bootstrap_key, routing_tag, verify_packet_signature, verify_pow,
-    POW_BASE_DIFFICULTY_BITS, POW_ELEVATED_DIFFICULTY_BITS, POW_FLOOD_DIFFICULTY_BITS,
-};
+use crate::crypto::{self, derive_bootstrap_key, routing_tag, verify_packet_signature, verify_pow};
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{
     now_ms, CryptoMode, EngineEvents, Envelope, EnvelopeBody, MeshPacket, WireKind, BROADCAST_TAG,
 };
 
-use super::{
-    RateWindow, RelayEngine, LINK_RATE_CAPACITY, LINK_RATE_PER_SECOND, MAX_CLOCK_SKEW_MS,
-    MAX_RELAY_TTL, MAX_TEXT_BYTES, POW_ELEVATED_THRESHOLD, POW_FLOOD_THRESHOLD, POW_WINDOW_SECS,
-    RATE_CAPACITY, RATE_PER_SECOND, RELAY_RETENTION_MS,
-};
+use super::{RelayEngine, MAX_CLOCK_SKEW_MS, MAX_RELAY_TTL, MAX_TEXT_BYTES, RELAY_RETENTION_MS};
 
 impl RelayEngine {
     pub(super) fn is_addressed_to_me(&self, packet: &MeshPacket, me: &Identity) -> Result<bool> {
@@ -46,6 +39,11 @@ impl RelayEngine {
                 &packet.payload,
             )?),
             CryptoMode::Bootstrap => {
+                if packet.header.kind != WireKind::NoiseHandshake {
+                    return Err(RelayError::protocol(
+                        "Bootstrap crypto mode is restricted to Noise_XX handshake packets",
+                    ));
+                }
                 let sender_x = PublicKey::from(packet.header.sender_x25519);
                 let key = me.with_x25519_secret(|xs| Ok(derive_bootstrap_key(xs, &sender_x)))?;
                 let aad = bincode::serialize(&packet.header)?;
@@ -73,75 +71,6 @@ impl RelayEngine {
         }
         if let Err(error) = self.db.mark_seen(packet_id, now_ms()) {
             log::warn!("failed to persist replay marker: {error}");
-        }
-    }
-
-    pub(super) fn allow_link_bytes(&self, link_peer_id: &str) -> bool {
-        let key = if link_peer_id.trim().is_empty() {
-            "unknown-link"
-        } else {
-            link_peer_id
-        };
-        let now = std::time::Instant::now();
-        let mut windows = self.link_rate.lock();
-        if windows.len() > 2048 {
-            windows.retain(|_, window| now.duration_since(window.last).as_secs() < 300);
-        }
-        let window = windows.entry(key.to_string()).or_insert(RateWindow {
-            tokens: LINK_RATE_CAPACITY,
-            last: now,
-        });
-        let elapsed = now.duration_since(window.last).as_secs_f64();
-        window.tokens = (window.tokens + elapsed * LINK_RATE_PER_SECOND).min(LINK_RATE_CAPACITY);
-        window.last = now;
-        if window.tokens >= 1.0 {
-            window.tokens -= 1.0;
-            true
-        } else {
-            false
-        }
-    }
-
-    pub(super) fn record_inbound_traffic_and_update_pow(&self) {
-        let now = std::time::Instant::now();
-        let mut ts = self.inbound_timestamps.lock();
-        ts.push_back(now);
-        while let Some(front) = ts.front() {
-            if now.duration_since(*front).as_secs() > POW_WINDOW_SECS {
-                ts.pop_front();
-            } else {
-                break;
-            }
-        }
-        let count = ts.len();
-        let target = if count >= POW_FLOOD_THRESHOLD {
-            POW_FLOOD_DIFFICULTY_BITS
-        } else if count >= POW_ELEVATED_THRESHOLD {
-            POW_ELEVATED_DIFFICULTY_BITS
-        } else {
-            POW_BASE_DIFFICULTY_BITS
-        };
-        self.transit_pow_difficulty.store(target, Ordering::Relaxed);
-    }
-
-    pub(super) fn allow_packet(&self, sender: &str) -> bool {
-        let now = std::time::Instant::now();
-        let mut windows = self.rate.lock();
-        if windows.len() > 2048 {
-            windows.retain(|_, window| now.duration_since(window.last).as_secs() < 300);
-        }
-        let window = windows.entry(sender.to_string()).or_insert(RateWindow {
-            tokens: RATE_CAPACITY,
-            last: now,
-        });
-        let elapsed = now.duration_since(window.last).as_secs_f64();
-        window.tokens = (window.tokens + elapsed * RATE_PER_SECOND).min(RATE_CAPACITY);
-        window.last = now;
-        if window.tokens >= 1.0 {
-            window.tokens -= 1.0;
-            true
-        } else {
-            false
         }
     }
 
@@ -371,9 +300,17 @@ impl RelayEngine {
             self.remember_seen(&packet.header.packet_id);
             return Ok(events);
         }
+        if packet.header.crypto == CryptoMode::Bootstrap
+            && packet.header.kind != WireKind::NoiseHandshake
+        {
+            events.warn("dropped non-handshake packet using Bootstrap crypto mode");
+            return Ok(events);
+        }
         if !addressed {
             if packet.ttl > 0 {
-                if let Err(error) = self.store_relay(&packet, packet.ttl.saturating_sub(1)) {
+                if let Err(error) =
+                    self.store_relay(&packet, packet.ttl.saturating_sub(1), link_peer_id)
+                {
                     events.warn(format!("relay pool rejected a packet: {error}"));
                 }
                 self.remember_seen(&packet.header.packet_id);
@@ -382,7 +319,7 @@ impl RelayEngine {
         }
         self.remember_seen(&packet.header.packet_id);
         let _ = self.db.record_peer_ack_or_progress(link_peer_id);
-        self.deliver_addressed_packet(&packet, &me, &mut events)?;
+        self.deliver_addressed_packet(&packet, &me, link_peer_id, &mut events)?;
         Ok(events)
     }
 
@@ -390,6 +327,7 @@ impl RelayEngine {
         &self,
         packet: &MeshPacket,
         me: &Identity,
+        link_peer_id: &str,
         events: &mut EngineEvents,
     ) -> Result<()> {
         if packet.header.kind == WireKind::RevokeMessage
@@ -403,7 +341,9 @@ impl RelayEngine {
                 }
             }
             if packet.ttl > 0 {
-                if let Err(error) = self.store_relay(packet, packet.ttl.saturating_sub(1)) {
+                if let Err(error) =
+                    self.store_relay(packet, packet.ttl.saturating_sub(1), link_peer_id)
+                {
                     events.warn(format!("could not relay RevokeMessage: {error}"));
                 }
             }
@@ -426,7 +366,9 @@ impl RelayEngine {
                 Err(error) => events.warn(error.to_string()),
             }
             if packet.ttl > 0 {
-                if let Err(error) = self.store_relay(packet, packet.ttl.saturating_sub(1)) {
+                if let Err(error) =
+                    self.store_relay(packet, packet.ttl.saturating_sub(1), link_peer_id)
+                {
                     events.warn(format!("could not relay a group message: {error}"));
                 }
             }
@@ -448,6 +390,13 @@ impl RelayEngine {
         }
         if packet.header.crypto == CryptoMode::SignedCleartext && !broadcast {
             events.warn("unsigned broadcast mode used for a unicast packet");
+            return Ok(());
+        }
+        if packet.header.kind != WireKind::NoiseHandshake
+            && !broadcast
+            && packet.header.crypto != CryptoMode::Noise
+        {
+            events.warn("rejected application packet before Noise_XX TransportState");
             return Ok(());
         }
 
@@ -474,7 +423,8 @@ impl RelayEngine {
 
         // Nearby broadcasts travel up to two radio hops (revocations travel up to TTL).
         if broadcast && packet.ttl > 0 {
-            if let Err(error) = self.store_relay(packet, packet.ttl.saturating_sub(1)) {
+            if let Err(error) = self.store_relay(packet, packet.ttl.saturating_sub(1), link_peer_id)
+            {
                 events.warn(format!("could not relay a broadcast: {error}"));
             }
         }

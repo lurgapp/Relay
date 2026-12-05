@@ -1,4 +1,18 @@
 pub const RELAY_POOL_QUOTA_BYTES: u64 = 150 * 1024 * 1024;
+pub const RELAY_POOL_PER_ENTITY_PERCENT: u64 = 5;
+
+pub struct RelayPacketMeta<'a> {
+    pub packet_id: &'a [u8; 16],
+    pub bytes: &'a [u8],
+    pub kind: &'a str,
+    pub ttl: u8,
+    pub sender_ed25519: &'a [u8; 32],
+    pub routing_tag: &'a [u8; 16],
+    pub pow_bits: u32,
+    pub link_peer_id: &'a str,
+    pub quota_bytes: u64,
+    pub expires_at_ms: i64,
+}
 
 #[derive(Debug, Clone)]
 pub struct StoredPacket {

@@ -9,6 +9,7 @@ use tempfile::TempDir;
 
 mod backup_and_ephemeral;
 mod groups;
+mod hardening;
 mod messaging;
 mod security;
 

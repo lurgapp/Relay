@@ -163,7 +163,10 @@ internal fun UpdatesSection(
             }
         }
         Divider()
-        SettingsRow(title = "Новые версии", subtitle = "Уведомлять, когда выходит обновление") {
+        SettingsRow(
+            title = "Фоновая проверка обновлений",
+            subtitle = "По умолчанию отключена, чтобы не раскрывать IP при подключении к relay.lurg.pro",
+        ) {
             TgSwitch(notifications) { enabled ->
                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
