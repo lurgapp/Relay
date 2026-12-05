@@ -2,6 +2,7 @@ package dev.relay.mesh
 
 import android.app.Application
 import dev.relay.mesh.data.RelayRepository
+import dev.relay.mesh.service.MessageNotifications
 import dev.relay.mesh.transport.TransportCoordinator
 import dev.relay.mesh.update.UpdateNotifications
 import dev.relay.mesh.update.UpdateWorker
@@ -17,6 +18,7 @@ class RelayApplication : Application() {
         repository = RelayRepository(this)
         coordinator = TransportCoordinator(this, repository)
         RelayRuntime.attach(repository, coordinator)
+        MessageNotifications.ensureChannel(this)
         UpdateNotifications.ensureChannel(this)
         UpdateWorker.schedule(this)
     }

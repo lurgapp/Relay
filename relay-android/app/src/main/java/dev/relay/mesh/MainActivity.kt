@@ -38,10 +38,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import dev.relay.mesh.service.ActiveChatTracker
+import dev.relay.mesh.service.MessageNotifications
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -68,8 +71,15 @@ import dev.relay.mesh.ui.theme.RelayTheme
 import dev.relay.mesh.ui.theme.RelayThemeMode
 import dev.relay.mesh.ui.theme.ThemeController
 
+data class ChatDeepLink(
+    val chatId: String,
+    val messageId: String?,
+    val nonce: Long,
+)
+
 class MainActivity : ComponentActivity() {
     private var requestedRoute by mutableStateOf<String?>(null)
+    private var requestedDeepLink by mutableStateOf<ChatDeepLink?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,7 +88,7 @@ class MainActivity : ComponentActivity() {
         if (getSharedPreferences("relay_privacy", MODE_PRIVATE).getBoolean("screen_security", false)) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
-        requestedRoute = intent?.getStringExtra("route")
+        handleIncomingIntent(intent)
         setContent {
             val mode by ThemeController.mode.collectAsStateWithLifecycle()
             val amoled by ThemeController.amoled.collectAsStateWithLifecycle()
@@ -89,20 +99,45 @@ class MainActivity : ComponentActivity() {
                 RelayThemeMode.Dark -> true
             }
             RelayTheme(darkTheme = dark, amoled = amoled && dark) {
-                RelayRoot(requestedRoute)
+                RelayRoot(requestedRoute = requestedRoute, requestedDeepLink = requestedDeepLink)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ActiveChatTracker.setForeground(true)
+    }
+
+    override fun onPause() {
+        ActiveChatTracker.setForeground(false)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
         requestedRoute = intent.getStringExtra("route")
+        val chatId = intent.getStringExtra(MessageNotifications.EXTRA_CHAT_ID)
+        if (!chatId.isNullOrBlank()) {
+            requestedDeepLink = ChatDeepLink(
+                chatId = chatId,
+                messageId = intent.getStringExtra(MessageNotifications.EXTRA_MESSAGE_ID),
+                nonce = System.nanoTime(),
+            )
+            intent.removeExtra(MessageNotifications.EXTRA_CHAT_ID)
+            intent.removeExtra(MessageNotifications.EXTRA_MESSAGE_ID)
+        }
     }
 }
 
 @Composable
-private fun RelayRoot(requestedRoute: String?) {
+private fun RelayRoot(requestedRoute: String?, requestedDeepLink: ChatDeepLink?) {
     val repository = RelayRuntime.repository
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("relay_ui", Context.MODE_PRIVATE) }
@@ -127,22 +162,43 @@ private fun RelayRoot(requestedRoute: String?) {
                     onboarded = true
                 },
             )
-            else -> MainNavigation(hasIdentity = identity != null, requestedRoute = requestedRoute)
+            else -> MainNavigation(
+                hasIdentity = identity != null,
+                requestedRoute = requestedRoute,
+                requestedDeepLink = requestedDeepLink,
+            )
         }
     }
 }
 
 @Composable
-private fun MainNavigation(hasIdentity: Boolean, requestedRoute: String?) {
+private fun MainNavigation(
+    hasIdentity: Boolean,
+    requestedRoute: String?,
+    requestedDeepLink: ChatDeepLink?,
+) {
     val nav = rememberNavController()
+    val context = LocalContext.current
     var activeChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var targetMessageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var targetNonce by rememberSaveable { mutableLongStateOf(0L) }
     var closingChat by remember { mutableStateOf(false) }
     LaunchedEffect(requestedRoute) {
         if (requestedRoute == "settings") {
             activeChatId = null
+            targetMessageId = null
             closingChat = false
             nav.navigate("settings") { launchSingleTop = true }
         }
+    }
+    LaunchedEffect(requestedDeepLink) {
+        val target = requestedDeepLink ?: return@LaunchedEffect
+        nav.popBackStack("chats", inclusive = false)
+        closingChat = false
+        activeChatId = target.chatId
+        targetMessageId = target.messageId
+        targetNonce = target.nonce
+        MessageNotifications.clearChat(context, target.chatId)
     }
     NavHost(
         navController = nav,
@@ -168,7 +224,9 @@ private fun MainNavigation(hasIdentity: Boolean, requestedRoute: String?) {
                 val target = pendingChat ?: return@LaunchedEffect
                 entry.savedStateHandle["pending_chat_id"] = null
                 closingChat = false
+                targetMessageId = null
                 activeChatId = target
+                MessageNotifications.clearChat(context, target)
             }
 
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -198,7 +256,9 @@ private fun MainNavigation(hasIdentity: Boolean, requestedRoute: String?) {
                     ChatsScreen(
                         onOpenChat = { chatId ->
                             closingChat = false
+                            targetMessageId = null
                             activeChatId = chatId
+                            MessageNotifications.clearChat(context, chatId)
                         },
                         onOpenAdd = { nav.navigate("add") },
                         onOpenSettings = { nav.navigate("settings") },
@@ -231,8 +291,11 @@ private fun MainNavigation(hasIdentity: Boolean, requestedRoute: String?) {
                         ChatScreen(
                             chatId = chatId,
                             closing = closingChat,
+                            targetMessageId = targetMessageId,
+                            targetNonce = targetNonce,
                             onBack = {
                                 activeChatId = null
+                                targetMessageId = null
                                 closingChat = false
                             },
                             onRequestClose = { closingChat = true },

@@ -46,11 +46,13 @@ class MeshForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var observeJob: Job? = null
+    private var notificationsJob: Job? = null
     private var updatePushJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        MessageNotifications.ensureChannel(this)
         startForeground(NOTIFICATION_ID, buildNotification(0))
     }
 
@@ -65,6 +67,23 @@ class MeshForegroundService : Service() {
             updatePushJob = scope.launch {
                 delay(3_000)
                 UpdateEventStream.run(applicationContext)
+            }
+        }
+        if (notificationsJob == null) {
+            notificationsJob = scope.launch {
+                runCatching { RelayRuntime.repository.awaitReady() }
+                RelayRuntime.repository.events.collect { events ->
+                    if (events.messages.isNotEmpty()) {
+                        val identity = RelayRuntime.repository.identity.value
+                        MessageNotifications.onIncomingMessages(
+                            context = applicationContext,
+                            messages = events.messages,
+                            chats = RelayRuntime.repository.chats.value,
+                            myUserId = identity?.userId,
+                            myNickname = identity?.nickname,
+                        )
+                    }
+                }
             }
         }
         if (observeJob == null) {
@@ -83,6 +102,7 @@ class MeshForegroundService : Service() {
 
     override fun onDestroy() {
         observeJob?.cancel()
+        notificationsJob?.cancel()
         updatePushJob?.cancel()
         scope.cancel()
         runBlocking { runCatching { RelayRuntime.coordinator.stop() } }

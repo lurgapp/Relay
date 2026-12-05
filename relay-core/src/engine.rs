@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
+use ed25519_dalek::{Signature, Signer, VerifyingKey};
 use parking_lot::{Mutex, RwLock};
 use probabilistic_collections::bloom::BloomFilter;
 use snow::{HandshakeState, StatelessTransportState};
@@ -14,6 +15,9 @@ use crate::crypto::{
 };
 use crate::db::{Database, StoredPacket};
 use crate::error::{RelayError, Result};
+use crate::group::{
+    build_group_qr_with_creator, decode_group_id_hex, normalize_group_name, parse_group_qr,
+};
 use crate::identity::{direct_chat_id, normalize_nickname, parse_qr_payload, Identity};
 use crate::models::*;
 
@@ -91,6 +95,7 @@ pub struct RelayEngine {
     fragments: Mutex<HashMap<[u8; 16], FragmentAssembly>>,
     pending_frames: Mutex<VecDeque<PendingWirePacket>>,
     rate: Mutex<HashMap<String, RateWindow>>,
+    last_group_presence_at: Mutex<HashMap<String, std::time::Instant>>,
     event_queue: Mutex<EngineEvents>,
     pow_difficulty: AtomicU32,
     relay_enabled: AtomicBool,
@@ -125,6 +130,7 @@ impl RelayEngine {
             fragments: Mutex::new(HashMap::new()),
             pending_frames: Mutex::new(VecDeque::new()),
             rate: Mutex::new(HashMap::new()),
+            last_group_presence_at: Mutex::new(HashMap::new()),
             event_queue: Mutex::new(EngineEvents::default()),
             pow_difficulty: AtomicU32::new(POW_DIFFICULTY_BITS),
             relay_enabled: AtomicBool::new(true),
@@ -219,6 +225,7 @@ impl RelayEngine {
         self.noise_recovery_at.lock().clear();
         self.fragments.lock().clear();
         self.pending_frames.lock().clear();
+        self.last_group_presence_at.lock().clear();
         self.bloom.lock().clear();
         *self.event_queue.lock() = EngineEvents::default();
         Ok(())
@@ -283,75 +290,211 @@ impl RelayEngine {
         self.db.mark_chat_read(&chat_id)
     }
 
-    pub fn create_group(&self, title: String, member_ids: Vec<String>) -> Result<ChatSummary> {
+    pub fn create_group(&self, name: String) -> Result<GroupInfo> {
         let me = self.require_identity()?;
-        let title = normalize_nickname(&title)?;
-        if member_ids.is_empty() {
-            return Err(RelayError::invalid("a group needs at least one member"));
-        }
-        let mut members = Vec::new();
-        members.push(MemberDescriptor {
-            user_id: me.user_id(),
-            nickname: me.nickname.clone(),
-            ed25519_public_key: me.ed25519_public(),
-            x25519_public_key: me.x25519_public(),
-        });
-        let mut seen = HashSet::new();
-        for id in member_ids {
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let contact = self
-                .db
-                .get_contact(&id)?
-                .ok_or_else(|| RelayError::UnknownPeer { peer_id: id })?;
-            let ed: [u8; 32] = contact
-                .ed25519_public_key
-                .try_into()
-                .map_err(|_| RelayError::protocol("contact Ed25519 key is malformed"))?;
-            let x: [u8; 32] = contact
-                .x25519_public_key
-                .try_into()
-                .map_err(|_| RelayError::protocol("contact X25519 key is malformed"))?;
-            members.push(MemberDescriptor {
-                user_id: contact.user_id,
-                nickname: contact.nickname,
-                ed25519_public_key: ed,
-                x25519_public_key: x,
-            });
-        }
-        if members.len() > 65 {
-            return Err(RelayError::invalid("groups are limited to 64 members"));
-        }
-        let chat_id = format!("group:{}", uuid::Uuid::new_v4());
-        let key = crypto::secure_random::<32>();
-        let epoch = 1;
-        self.db.ensure_group_chat(&chat_id, &title, &key, epoch)?;
-        self.db.replace_group_members(&chat_id, &members)?;
+        let name = normalize_group_name(&name)?;
+        let group_id_bytes = crypto::secure_random::<16>();
+        let group_id = hex::encode(group_id_bytes);
+        let group_key = crypto::secure_random::<32>();
+        let created_at = now_ms();
+        let creator_id = me.user_id();
+        self.db.ensure_qr_group_chat(
+            &group_id,
+            &name,
+            &group_key,
+            Some(&creator_id),
+            created_at,
+        )?;
+        self.db.upsert_group_member_seen(
+            &group_id,
+            &me.user_id(),
+            &me.nickname,
+            &me.ed25519_public(),
+            &me.x25519_public(),
+            created_at,
+        )?;
         let sys = Message {
             id: new_message_id(),
-            chat_id: chat_id.clone(),
+            chat_id: group_id.clone(),
             sender_id: me.user_id(),
             sender_name: me.nickname.clone(),
             kind: MessageKind::System,
-            text: format!("Группа «{title}» создана"),
+            text: format!("Группа «{name}» создана"),
             media: None,
             reply_to_id: None,
             status: MessageStatus::Received,
             is_outgoing: false,
-            timestamp_ms: now_ms(),
+            timestamp_ms: created_at,
             delivered_at_ms: None,
             packet_id: None,
         };
         self.db.insert_message(&sys, None)?;
-        for member in members.iter().filter(|m| m.user_id != me.user_id()) {
-            self.queue_sender_key(member, &chat_id, &title, &key, epoch, &members)?;
+        Ok(GroupInfo {
+            group_id,
+            name,
+            group_key: group_key.to_vec(),
+            created_at,
+        })
+    }
+
+    pub fn join_group_from_qr(&self, qr_payload: String) -> Result<GroupInfo> {
+        let me = self.require_identity()?;
+        let parsed = parse_group_qr(&qr_payload)?;
+        if let Some(existing) = self.db.get_group(&parsed.group_id)? {
+            if existing.group_key != parsed.group_key.to_vec() {
+                return Err(RelayError::invalid(
+                    "group already exists with a different key",
+                ));
+            }
+            self.db.upsert_group_member_seen(
+                &parsed.group_id,
+                &me.user_id(),
+                &me.nickname,
+                &me.ed25519_public(),
+                &me.x25519_public(),
+                now_ms(),
+            )?;
+            let _ = self.queue_group_presence(&parsed.group_id);
+            return Ok(existing);
         }
-        self.db
-            .list_chats(&me.user_id())?
-            .into_iter()
-            .find(|c| c.id == chat_id)
-            .ok_or_else(|| RelayError::storage("group was created but cannot be loaded"))
+
+        let created_at = now_ms();
+        self.db.ensure_qr_group_chat(
+            &parsed.group_id,
+            &parsed.name,
+            &parsed.group_key,
+            parsed.creator_id.as_deref(),
+            created_at,
+        )?;
+        self.db.upsert_group_member_seen(
+            &parsed.group_id,
+            &me.user_id(),
+            &me.nickname,
+            &me.ed25519_public(),
+            &me.x25519_public(),
+            created_at,
+        )?;
+        let sys = Message {
+            id: new_message_id(),
+            chat_id: parsed.group_id.clone(),
+            sender_id: me.user_id(),
+            sender_name: me.nickname.clone(),
+            kind: MessageKind::System,
+            text: format!("Вы присоединились к группе «{}»", parsed.name),
+            media: None,
+            reply_to_id: None,
+            status: MessageStatus::Received,
+            is_outgoing: false,
+            timestamp_ms: created_at,
+            delivered_at_ms: None,
+            packet_id: None,
+        };
+        self.db.insert_message(&sys, None)?;
+        let _ = self.queue_group_presence(&parsed.group_id);
+        Ok(GroupInfo {
+            group_id: parsed.group_id,
+            name: parsed.name,
+            group_key: parsed.group_key.to_vec(),
+            created_at,
+        })
+    }
+
+    pub fn export_group_qr(&self, group_id: String) -> Result<String> {
+        let group = self
+            .db
+            .get_group(&group_id)?
+            .ok_or_else(|| RelayError::UnknownChat {
+                chat_id: group_id.clone(),
+            })?;
+        let creator_id = self.db.group_creator(&group_id)?;
+        build_group_qr_with_creator(&group, creator_id.as_deref())
+    }
+
+    /// Delete a direct chat (for self only, or for both participants) or a group
+    /// (allowed exclusively for the group creator).
+    pub fn delete_chat(&self, chat_id: String, for_everyone: bool) -> Result<()> {
+        let me = self.require_identity()?;
+        let kind = self.db.chat_kind(&chat_id)?;
+        match kind {
+            ChatKind::Broadcast => {
+                return Err(RelayError::invalid("локальный эфир нельзя удалить"));
+            }
+            ChatKind::Group => {
+                let creator_id = self.db.group_creator(&chat_id)?;
+                if creator_id.as_deref() != Some(me.user_id().as_str()) {
+                    return Err(RelayError::invalid(
+                        "удалить группу может только её создатель",
+                    ));
+                }
+                if for_everyone {
+                    if let (Ok(group_id_bytes), Some((key, _))) =
+                        (decode_group_id_hex(&chat_id), self.db.group_key(&chat_id)?)
+                    {
+                        let del_id = format!("delgroup:{}:{}", chat_id, uuid::Uuid::new_v4());
+                        self.queue_group_message_content(
+                            &chat_id,
+                            group_id_bytes,
+                            &key,
+                            &del_id,
+                            now_ms(),
+                            None,
+                            GroupMessageContent::GroupDeleted,
+                            OUTBOX_PRIORITY_ACK,
+                            Some(&del_id),
+                        )?;
+                    }
+                }
+            }
+            ChatKind::Direct => {
+                if for_everyone {
+                    if let Some(contact) = self.db.contact_for_chat(&chat_id)? {
+                        let del_id = format!("delchat:{}", uuid::Uuid::new_v4());
+                        self.queue_direct_envelope(
+                            &contact,
+                            &chat_id,
+                            &del_id,
+                            now_ms(),
+                            WireKind::DeleteChat,
+                            EnvelopeBody::DeleteChat {
+                                chat_id: chat_id.clone(),
+                            },
+                            7,
+                            false,
+                        )?;
+                    }
+                }
+            }
+        }
+        self.purge_chat_local(&chat_id)?;
+        Ok(())
+    }
+
+    /// Leave a group as any participant (creator or member). Notifies peers via
+    /// an encrypted `MemberLeft` message and deletes the group locally.
+    pub fn leave_group(&self, group_id: String) -> Result<()> {
+        let me = self.require_identity()?;
+        if self.db.chat_kind(&group_id)? != ChatKind::Group {
+            return Err(RelayError::invalid("можно выйти только из группового чата"));
+        }
+        let _ = self.db.remove_group_member(&group_id, &me.user_id())?;
+        if let (Ok(group_id_bytes), Some((key, _))) =
+            (decode_group_id_hex(&group_id), self.db.group_key(&group_id)?)
+        {
+            let leave_id = format!("leavegroup:{}:{}", group_id, uuid::Uuid::new_v4());
+            self.queue_group_message_content(
+                &group_id,
+                group_id_bytes,
+                &key,
+                &leave_id,
+                now_ms(),
+                None,
+                GroupMessageContent::MemberLeft,
+                OUTBOX_PRIORITY_ACK,
+                Some(&leave_id),
+            )?;
+        }
+        self.purge_chat_local(&group_id)?;
+        Ok(())
     }
 
     // ------------------------------------------------------------------
@@ -447,49 +590,67 @@ impl RelayEngine {
                 )?
             }
             ChatKind::Group => {
-                let (key, _) = self
-                    .db
-                    .group_key(&chat_id)?
-                    .ok_or_else(|| RelayError::protocol("group sender key is unavailable"))?;
-                let nonce = crypto::random_nonce();
-                let plain = GroupPlaintext {
-                    chat_id: chat_id.clone(),
-                    sender_id: me.user_id(),
-                    sender_name: me.nickname.clone(),
-                    message_id: message_id.clone(),
-                    text: text.clone(),
-                    reply_to: reply_to_id.clone(),
-                    timestamp_ms: timestamp,
-                };
-                let plaintext = bincode::serialize(&plain)?;
-                let ciphertext =
-                    crypto::aead_encrypt(&key, &nonce, chat_id.as_bytes(), &plaintext)?;
-                let body = EnvelopeBody::GroupText {
-                    chat_id: chat_id.clone(),
-                    nonce,
-                    ciphertext,
-                };
-                let recipients = self.group_recipients(&chat_id)?;
-                if recipients.is_empty() {
-                    return Err(RelayError::invalid("group has no reachable members"));
-                }
-                let mut first = None;
-                for recipient in recipients {
-                    let id = self.queue_direct_envelope(
-                        &recipient,
+                if let Ok(group_id_bytes) = decode_group_id_hex(&chat_id) {
+                    let (key, _) = self
+                        .db
+                        .group_key(&chat_id)?
+                        .ok_or_else(|| RelayError::protocol("group key is unavailable"))?;
+                    self.queue_group_message_content(
                         &chat_id,
+                        group_id_bytes,
+                        &key,
                         &message_id,
                         timestamp,
-                        WireKind::GroupText,
-                        body.clone(),
-                        7,
-                        false,
-                    )?;
-                    if first.is_none() {
-                        first = Some(id);
+                        reply_to_id.clone(),
+                        GroupMessageContent::Text { text: text.clone() },
+                        OUTBOX_PRIORITY_TEXT,
+                        Some(&message_id),
+                    )?
+                } else {
+                    let (key, _) = self
+                        .db
+                        .group_key(&chat_id)?
+                        .ok_or_else(|| RelayError::protocol("group sender key is unavailable"))?;
+                    let nonce = crypto::random_nonce();
+                    let plain = GroupPlaintext {
+                        chat_id: chat_id.clone(),
+                        sender_id: me.user_id(),
+                        sender_name: me.nickname.clone(),
+                        message_id: message_id.clone(),
+                        text: text.clone(),
+                        reply_to: reply_to_id.clone(),
+                        timestamp_ms: timestamp,
+                    };
+                    let plaintext = bincode::serialize(&plain)?;
+                    let ciphertext =
+                        crypto::aead_encrypt(&key, &nonce, chat_id.as_bytes(), &plaintext)?;
+                    let body = EnvelopeBody::GroupText {
+                        chat_id: chat_id.clone(),
+                        nonce,
+                        ciphertext,
+                    };
+                    let recipients = self.group_recipients(&chat_id)?;
+                    if recipients.is_empty() {
+                        return Err(RelayError::invalid("group has no reachable members"));
                     }
+                    let mut first = None;
+                    for recipient in recipients {
+                        let id = self.queue_direct_envelope(
+                            &recipient,
+                            &chat_id,
+                            &message_id,
+                            timestamp,
+                            WireKind::GroupText,
+                            body.clone(),
+                            7,
+                            false,
+                        )?;
+                        if first.is_none() {
+                            first = Some(id);
+                        }
+                    }
+                    first.expect("non-empty recipients")
                 }
-                first.expect("non-empty recipients")
             }
         };
         self.db
@@ -604,40 +765,77 @@ impl RelayEngine {
         self.db
             .insert_media(&manifest, &message_id, &chat_id, Some(&file_path), true)?;
 
-        let recipients = match kind {
-            ChatKind::Direct => vec![self.db.contact_for_chat(&chat_id)?.ok_or_else(|| {
-                RelayError::UnknownPeer {
-                    peer_id: chat_id.clone(),
-                }
-            })?],
-            ChatKind::Group => self.group_recipients(&chat_id)?,
-            ChatKind::Broadcast => unreachable!(),
+        let qr_group_info = if kind == ChatKind::Group {
+            if let Ok(group_id_bytes) = decode_group_id_hex(&chat_id) {
+                let (key, _) = self
+                    .db
+                    .group_key(&chat_id)?
+                    .ok_or_else(|| RelayError::protocol("group key is unavailable"))?;
+                Some((group_id_bytes, key))
+            } else {
+                None
+            }
+        } else {
+            None
         };
-        if recipients.is_empty() {
-            self.db
-                .update_message_status(&message_id, MessageStatus::Failed, None)?;
-            return Err(RelayError::invalid("no recipients are available"));
-        }
 
         let mut first_packet = None;
-        for recipient in &recipients {
-            let manifest_body = EnvelopeBody::MediaManifest {
-                manifest: manifest.clone(),
-                caption: String::new(),
-                reply_to: None,
+        let recipients = if qr_group_info.is_some() {
+            Vec::new()
+        } else {
+            let list = match kind {
+                ChatKind::Direct => vec![self.db.contact_for_chat(&chat_id)?.ok_or_else(|| {
+                    RelayError::UnknownPeer {
+                        peer_id: chat_id.clone(),
+                    }
+                })?],
+                ChatKind::Group => self.group_recipients(&chat_id)?,
+                ChatKind::Broadcast => unreachable!(),
             };
-            let id = self.queue_direct_envelope(
-                recipient,
+            if list.is_empty() {
+                self.db
+                    .update_message_status(&message_id, MessageStatus::Failed, None)?;
+                return Err(RelayError::invalid("no recipients are available"));
+            }
+            list
+        };
+
+        if let Some((group_id_bytes, key)) = qr_group_info {
+            let id = self.queue_group_message_content(
                 &chat_id,
+                group_id_bytes,
+                &key,
                 &message_id,
                 timestamp,
-                WireKind::MediaManifest,
-                manifest_body,
-                7,
-                false,
+                None,
+                GroupMessageContent::MediaManifest {
+                    manifest: manifest.clone(),
+                    caption: String::new(),
+                },
+                OUTBOX_PRIORITY_MANIFEST,
+                Some(&message_id),
             )?;
-            if first_packet.is_none() {
-                first_packet = Some(id);
+            first_packet = Some(id);
+        } else {
+            for recipient in &recipients {
+                let manifest_body = EnvelopeBody::MediaManifest {
+                    manifest: manifest.clone(),
+                    caption: String::new(),
+                    reply_to: None,
+                };
+                let id = self.queue_direct_envelope(
+                    recipient,
+                    &chat_id,
+                    &message_id,
+                    timestamp,
+                    WireKind::MediaManifest,
+                    manifest_body,
+                    7,
+                    false,
+                )?;
+                if first_packet.is_none() {
+                    first_packet = Some(id);
+                }
             }
         }
 
@@ -670,29 +868,48 @@ impl RelayEngine {
             if filled == 0 && size > 0 {
                 return Err(RelayError::storage("media file ended unexpectedly"));
             }
-            let body = EnvelopeBody::MediaChunk {
-                media_id: media_id.clone(),
-                index,
-                total: total_chunks,
-                data: buffer[..filled].to_vec(),
-            };
-            for recipient in &recipients {
-                self.queue_direct_envelope(
-                    recipient,
+            if let Some((group_id_bytes, key)) = qr_group_info {
+                self.queue_group_message_content(
                     &chat_id,
-                    &message_id,
+                    group_id_bytes,
+                    &key,
+                    &format!("chunk:{media_id}:{index}"),
                     timestamp,
-                    WireKind::MediaChunk,
-                    body.clone(),
-                    7,
-                    false,
+                    None,
+                    GroupMessageContent::MediaChunk {
+                        media_id: media_id.clone(),
+                        index,
+                        total: total_chunks,
+                        data: buffer[..filled].to_vec(),
+                    },
+                    OUTBOX_PRIORITY_CHUNK,
+                    Some(&message_id),
                 )?;
+            } else {
+                let body = EnvelopeBody::MediaChunk {
+                    media_id: media_id.clone(),
+                    index,
+                    total: total_chunks,
+                    data: buffer[..filled].to_vec(),
+                };
+                for recipient in &recipients {
+                    self.queue_direct_envelope(
+                        recipient,
+                        &chat_id,
+                        &message_id,
+                        timestamp,
+                        WireKind::MediaChunk,
+                        body.clone(),
+                        7,
+                        false,
+                    )?;
+                }
             }
         }
 
         self.db.set_message_packet_id(
             &message_id,
-            &hex::encode(first_packet.expect("recipients are non-empty")),
+            &hex::encode(first_packet.expect("packet queued")),
         )?;
         self.db
             .get_message(&message_id)?
@@ -833,6 +1050,28 @@ impl RelayEngine {
     /// eligible again for the new neighbour; packet-id dedup keeps this safe.
     pub fn on_link_up(&self, _peer_id: String) -> Result<()> {
         self.db.reset_relay_attempts()?;
+        if self.identity.read().is_some() {
+            if let Ok(groups) = self.db.list_group_ids() {
+                for group_id in groups {
+                    if decode_group_id_hex(&group_id).is_ok() {
+                        let should_announce = {
+                            let mut guard = self.last_group_presence_at.lock();
+                            let now = std::time::Instant::now();
+                            match guard.get(&group_id) {
+                                Some(last) if now.duration_since(*last).as_secs() < 30 => false,
+                                _ => {
+                                    guard.insert(group_id.clone(), now);
+                                    true
+                                }
+                            }
+                        };
+                        if should_announce {
+                            let _ = self.queue_group_presence(&group_id);
+                        }
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -886,7 +1125,14 @@ impl RelayEngine {
             for packet in stored {
                 let delete_after_pop = packet.kind == "ACK"
                     || (packet.kind == "BROADCAST" && packet.attempts >= 1)
-                    || (packet.kind == "NOISE" && packet.attempts >= 3);
+                    || (packet.kind == "NOISE" && packet.attempts >= 3)
+                    || (packet.kind == "DELETE_CHAT" && packet.attempts >= 5)
+                    || (packet.kind == "GROUP_MESSAGE"
+                        && (packet
+                            .message_id
+                            .as_deref()
+                            .is_some_and(|id| id.starts_with("presence:"))
+                            || packet.attempts >= 2));
                 if delete_after_pop {
                     self.db.delete_outbox_packet(&packet.packet_id)?;
                 } else {
@@ -1293,7 +1539,8 @@ impl RelayEngine {
         }
 
         let addressed = self.is_addressed_to_me(&packet, &me)?;
-        let broadcast = packet.header.recipient_tag == BROADCAST_TAG;
+        let broadcast =
+            packet.header.kind == WireKind::Broadcast && packet.header.recipient_tag == BROADCAST_TAG;
         if !addressed {
             if packet.ttl > 0 {
                 if let Err(error) = self.store_relay(&packet, packet.ttl.saturating_sub(1)) {
@@ -1305,6 +1552,28 @@ impl RelayEngine {
         }
 
         self.remember_seen(&packet.header.packet_id);
+
+        if packet.header.kind == WireKind::GroupMessage {
+            if packet.header.crypto != CryptoMode::GroupKey {
+                events.warn("group message packet did not use GroupKey crypto mode");
+                return Ok(events);
+            }
+            match self.handle_group_message_packet(&packet) {
+                Ok(mut delivered) => events.merge(std::mem::take(&mut delivered)),
+                Err(error) => events.warn(error.to_string()),
+            }
+            if packet.ttl > 0 {
+                if let Err(error) = self.store_relay(&packet, packet.ttl.saturating_sub(1)) {
+                    events.warn(format!("could not relay a group message: {error}"));
+                }
+            }
+            return Ok(events);
+        }
+
+        if packet.header.crypto == CryptoMode::GroupKey {
+            events.warn("GroupKey crypto mode used for a non-group packet");
+            return Ok(events);
+        }
 
         if broadcast
             && (packet.header.kind != WireKind::Broadcast
@@ -1350,7 +1619,11 @@ impl RelayEngine {
     }
 
     fn is_addressed_to_me(&self, packet: &MeshPacket, me: &Identity) -> Result<bool> {
-        if packet.header.recipient_tag == BROADCAST_TAG {
+        if packet.header.kind == WireKind::GroupMessage {
+            let group_id = hex::encode(packet.header.recipient_tag);
+            return Ok(self.db.group_key(&group_id)?.is_some());
+        }
+        if packet.header.kind == WireKind::Broadcast && packet.header.recipient_tag == BROADCAST_TAG {
             return Ok(true);
         }
         let ephemeral = PublicKey::from(packet.header.ephemeral_x25519);
@@ -1369,6 +1642,11 @@ impl RelayEngine {
                 let key = derive_bootstrap_key(me.x25519_secret(), &sender_x);
                 let aad = bincode::serialize(&packet.header)?;
                 crypto::aead_decrypt(&key, &packet.header.nonce, &aad, &packet.payload)?
+            }
+            CryptoMode::GroupKey => {
+                return Err(RelayError::protocol(
+                    "GroupKey payload must be decoded as GroupMessageEnvelope",
+                ));
             }
         };
         Envelope::decode(&plaintext)
@@ -1492,6 +1770,9 @@ impl RelayEngine {
                     return Err(RelayError::protocol("broadcast text exceeds 16 KiB"));
                 }
                 self.handle_broadcast(packet, envelope, text, reply_to)
+            }
+            (EnvelopeBody::DeleteChat { chat_id }, WireKind::DeleteChat) => {
+                self.handle_delete_chat(envelope, chat_id, me)
             }
             _ => Err(RelayError::protocol(
                 "envelope body does not match the packet kind",
@@ -1902,6 +2183,338 @@ impl RelayEngine {
             }
         }
         Ok(events)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn queue_group_message_content(
+        &self,
+        group_id: &str,
+        group_id_bytes: [u8; 16],
+        group_key: &[u8; 32],
+        message_id: &str,
+        timestamp_ms: i64,
+        reply_to_id: Option<String>,
+        content: GroupMessageContent,
+        priority: u8,
+        outbox_message_id: Option<&str>,
+    ) -> Result<[u8; 16]> {
+        let me = self.require_identity()?;
+        let mut env = GroupMessageEnvelope {
+            version: PROTOCOL_VERSION,
+            group_id: group_id.to_string(),
+            message_id: message_id.to_string(),
+            sender_pubkey: me.ed25519_public(),
+            sender_nickname: me.nickname.clone(),
+            timestamp_ms,
+            reply_to_id,
+            content,
+            signature: [0u8; 64],
+        };
+        let sign_bytes = env.signing_bytes()?;
+        env.signature = me.signing_key().sign(&sign_bytes).to_bytes();
+        let plaintext = env.encode()?;
+        let nonce = crypto::random_nonce();
+        let expected_ciphertext_len = plaintext.len() + 16;
+        let header = PacketHeader {
+            version: PROTOCOL_VERSION,
+            kind: WireKind::GroupMessage,
+            packet_id: new_packet_id(),
+            sender_id: me.user_id(),
+            sender_ed25519: me.ed25519_public(),
+            sender_x25519: me.x25519_public(),
+            ephemeral_x25519: [0u8; 32],
+            recipient_tag: group_id_bytes,
+            created_at_ms: now_ms(),
+            expires_at_ms: now_ms() + RELAY_RETENTION_MS,
+            crypto: CryptoMode::GroupKey,
+            nonce,
+            payload_len: expected_ciphertext_len as u32,
+        };
+        let aad = bincode::serialize(&header)?;
+        let ciphertext = crypto::aead_encrypt(group_key, &nonce, &aad, &plaintext)?;
+        if ciphertext.len() != expected_ciphertext_len {
+            return Err(RelayError::crypto("unexpected group ciphertext length"));
+        }
+        let mut packet = crypto::sign_packet(header, ciphertext, me.signing_key())?;
+        packet.ttl = 5;
+        crypto::mine_pow(&mut packet, self.pow_difficulty.load(Ordering::Relaxed));
+        let bytes = packet.encode()?;
+        self.db.enqueue_packet(
+            &packet.header.packet_id,
+            "*",
+            &bytes,
+            WireKind::GroupMessage.as_str(),
+            priority,
+            outbox_message_id,
+        )?;
+        Ok(packet.header.packet_id)
+    }
+
+    fn queue_group_presence(&self, group_id: &str) -> Result<()> {
+        let group_id_bytes = decode_group_id_hex(group_id)?;
+        let Some((group_key, _)) = self.db.group_key(group_id)? else {
+            return Ok(());
+        };
+        let msg_id = format!("presence:{}:{}", group_id, uuid::Uuid::new_v4());
+        self.queue_group_message_content(
+            group_id,
+            group_id_bytes,
+            &group_key,
+            &msg_id,
+            now_ms(),
+            None,
+            GroupMessageContent::Presence,
+            OUTBOX_PRIORITY_TEXT,
+            Some(&msg_id),
+        )?;
+        Ok(())
+    }
+
+    fn handle_group_message_packet(&self, packet: &MeshPacket) -> Result<EngineEvents> {
+        let group_id = hex::encode(packet.header.recipient_tag);
+        let (key, _) = self
+            .db
+            .group_key(&group_id)?
+            .ok_or_else(|| RelayError::protocol("group key is not available"))?;
+        let aad = bincode::serialize(&packet.header)?;
+        let plaintext = crypto::aead_decrypt(&key, &packet.header.nonce, &aad, &packet.payload)?;
+        let env = GroupMessageEnvelope::decode(&plaintext)?;
+
+        if env.group_id != group_id {
+            return Err(RelayError::protocol("group_id mismatch inside envelope"));
+        }
+        if env.sender_pubkey != packet.header.sender_ed25519 {
+            return Err(RelayError::protocol(
+                "group sender_pubkey does not match packet sender",
+            ));
+        }
+        if env.message_id.len() > 80 {
+            return Err(RelayError::protocol("group message_id is malformed"));
+        }
+        if let Some(reply) = &env.reply_to_id {
+            if reply.len() > 80 {
+                return Err(RelayError::protocol("group reply_to_id is malformed"));
+            }
+        }
+        let vk = VerifyingKey::from_bytes(&env.sender_pubkey)
+            .map_err(|_| RelayError::crypto("invalid Ed25519 sender key in group envelope"))?;
+        let sig = Signature::from_bytes(&env.signature);
+        let sign_bytes = env.signing_bytes()?;
+        vk.verify_strict(&sign_bytes, &sig)
+            .map_err(|_| RelayError::crypto("group envelope Ed25519 signature invalid"))?;
+
+        let sender_id = hex::encode(env.sender_pubkey);
+        let sender_nick = if env.sender_nickname.trim().is_empty() {
+            format!("Узел {}", &sender_id[..sender_id.len().min(6)])
+        } else {
+            normalize_nickname(&env.sender_nickname).unwrap_or_else(|_| "Участник".into())
+        };
+        let now = now_ms();
+        if !matches!(
+            env.content,
+            GroupMessageContent::MemberLeft | GroupMessageContent::GroupDeleted
+        ) {
+            self.db.upsert_group_member_seen(
+                &group_id,
+                &sender_id,
+                &sender_nick,
+                &env.sender_pubkey,
+                &packet.header.sender_x25519,
+                now,
+            )?;
+        }
+
+        let mut events = EngineEvents::default();
+        match env.content {
+            GroupMessageContent::Text { text } => {
+                if text.len() > MAX_TEXT_BYTES {
+                    return Err(RelayError::protocol("incoming group text exceeds 16 KiB"));
+                }
+                let message = Message {
+                    id: env.message_id,
+                    chat_id: group_id,
+                    sender_id,
+                    sender_name: sender_nick,
+                    kind: MessageKind::Text,
+                    text,
+                    media: None,
+                    reply_to_id: env.reply_to_id,
+                    status: MessageStatus::Received,
+                    is_outgoing: false,
+                    timestamp_ms: env.timestamp_ms,
+                    delivered_at_ms: None,
+                    packet_id: Some(packet.packet_id_hex()),
+                };
+                events.merge(self.publish_incoming(&message)?);
+            }
+            GroupMessageContent::MediaManifest { manifest, caption } => {
+                validate_manifest(&manifest)?;
+                let kind = MessageKind::from_media(manifest.media_type);
+                let message = Message {
+                    id: env.message_id.clone(),
+                    chat_id: group_id.clone(),
+                    sender_id,
+                    sender_name: sender_nick,
+                    kind,
+                    text: caption.chars().take(1024).collect(),
+                    media: None,
+                    reply_to_id: env.reply_to_id,
+                    status: MessageStatus::Received,
+                    is_outgoing: false,
+                    timestamp_ms: env.timestamp_ms,
+                    delivered_at_ms: None,
+                    packet_id: Some(packet.packet_id_hex()),
+                };
+                let inserted = self.db.insert_message(&message, Some(&manifest.media_id))?;
+                self.db
+                    .insert_media(&manifest, &env.message_id, &group_id, None, false)?;
+                if inserted {
+                    if let Some(stored) = self.db.get_message(&env.message_id)? {
+                        events.messages.push(stored);
+                    }
+                    events.media_progress.push(MediaProgress {
+                        message_id: env.message_id,
+                        media_id: manifest.media_id,
+                        received_chunks: 0,
+                        total_chunks: manifest.total_chunks,
+                        complete: false,
+                    });
+                }
+            }
+            GroupMessageContent::MediaChunk {
+                media_id,
+                index,
+                total,
+                data,
+            } => {
+                let media = self
+                    .db
+                    .media(&media_id)?
+                    .ok_or_else(|| RelayError::protocol("group chunk arrived before its manifest"))?;
+                if index >= total || total != media.total_chunks {
+                    return Err(RelayError::protocol("group media chunk geometry is invalid"));
+                }
+                if data.len() > media.chunk_size as usize + 64
+                    || data.len() > MAX_FRAME_BYTES as usize
+                {
+                    return Err(RelayError::protocol("group media chunk is too large"));
+                }
+                let message_id = self
+                    .db
+                    .media_message_id(&media_id)?
+                    .ok_or_else(|| RelayError::storage("media row lost its message"))?;
+                let msg_row = self
+                    .db
+                    .get_message(&message_id)?
+                    .ok_or_else(|| RelayError::storage("media row lost its message"))?;
+                if msg_row.chat_id != group_id || msg_row.sender_id != sender_id {
+                    return Err(RelayError::protocol(
+                        "group media chunk author or chat mismatch",
+                    ));
+                }
+                let (received, total, complete) =
+                    self.db.store_media_chunk(&media_id, index, &data)?;
+                events.media_progress.push(MediaProgress {
+                    message_id,
+                    media_id: media_id.clone(),
+                    received_chunks: received,
+                    total_chunks: total,
+                    complete,
+                });
+                if complete {
+                    match self.assemble_media(&media_id) {
+                        Ok(Some(message)) => {
+                            events.messages.push(message);
+                        }
+                        Ok(None) => {}
+                        Err(error) => events.warn(format!("group media reassembly failed: {error}")),
+                    }
+                }
+            }
+            GroupMessageContent::Presence => {
+                events.peers.push(PeerObservation {
+                    peer_id: sender_id,
+                    nickname: sender_nick,
+                    rssi_dbm: 0,
+                    last_seen_ms: now,
+                });
+            }
+            GroupMessageContent::MemberLeft => {
+                let remaining = self.db.remove_group_member(&group_id, &sender_id)?;
+                if remaining == 0 {
+                    self.purge_chat_local(&group_id)?;
+                    events.deleted_chat_ids.push(group_id);
+                } else {
+                    let sys = Message {
+                        id: env.message_id,
+                        chat_id: group_id,
+                        sender_id: sender_id.clone(),
+                        sender_name: sender_nick.clone(),
+                        kind: MessageKind::System,
+                        text: format!("{sender_nick} вышел из группы"),
+                        media: None,
+                        reply_to_id: None,
+                        status: MessageStatus::Received,
+                        is_outgoing: false,
+                        timestamp_ms: env.timestamp_ms,
+                        delivered_at_ms: None,
+                        packet_id: Some(packet.packet_id_hex()),
+                    };
+                    events.merge(self.publish_incoming(&sys)?);
+                    events.peers.push(PeerObservation {
+                        peer_id: sender_id,
+                        nickname: sender_nick,
+                        rssi_dbm: 0,
+                        last_seen_ms: now,
+                    });
+                }
+            }
+            GroupMessageContent::GroupDeleted => {
+                let expected_creator = self.db.group_creator(&group_id)?;
+                if expected_creator.as_deref() != Some(sender_id.as_str()) {
+                    return Err(RelayError::protocol(
+                        "only the group creator can delete the group",
+                    ));
+                }
+                self.purge_chat_local(&group_id)?;
+                events.deleted_chat_ids.push(group_id);
+            }
+        }
+        Ok(events)
+    }
+
+    fn handle_delete_chat(
+        &self,
+        envelope: &Envelope,
+        chat_id: &str,
+        me: &Identity,
+    ) -> Result<EngineEvents> {
+        let expected_chat_id = direct_chat_id(&me.user_id(), &envelope.sender_id);
+        if chat_id != expected_chat_id {
+            return Err(RelayError::protocol(
+                "delete_chat target does not match sender direct chat",
+            ));
+        }
+        self.purge_chat_local(chat_id)?;
+        let mut events = EngineEvents::default();
+        events.deleted_chat_ids.push(chat_id.to_string());
+        if let Some(contact) = self.db.get_contact(&envelope.sender_id)? {
+            if let Err(error) = self.send_ack(&contact, chat_id, &envelope.message_id) {
+                events.warn(format!("could not queue delete-chat ACK: {error}"));
+            }
+        }
+        Ok(events)
+    }
+
+    fn purge_chat_local(&self, chat_id: &str) -> Result<()> {
+        let paths = self.db.delete_chat_local(chat_id)?;
+        for raw_path in paths {
+            let p = Path::new(&raw_path);
+            if p.starts_with(&self.media_dir) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        Ok(())
     }
 
     fn handle_group_text(
@@ -2555,29 +3168,195 @@ mod tests {
     }
 
     #[test]
-    fn group_sender_key_enables_encrypted_group_message() {
+    fn qr_group_create_export_join_and_encrypted_delivery() {
         let (alice, bob, _alice_dir, _bob_dir) = engine_pair();
-        let contact = alice
-            .add_contact_from_qr(bob.qr_payload().unwrap())
-            .unwrap();
+        let group = alice.create_group("Экипаж #1".into()).unwrap();
+        assert_eq!(group.group_id.len(), 32);
+        assert_eq!(group.group_key.len(), 32);
+        assert_eq!(group.name, "Экипаж #1");
+
+        let qr = alice.export_group_qr(group.group_id.clone()).unwrap();
+        assert!(qr.starts_with("relay://group?id="));
+
+        // Bob joins purely from QR without ever adding Alice as a direct contact.
+        let joined = bob.join_group_from_qr(qr).unwrap();
+        assert_eq!(joined.group_id, group.group_id);
+        assert_eq!(joined.group_key, group.group_key);
+        assert_eq!(joined.name, "Экипаж #1");
+
+        // Bob's join presence reaches Alice, updating nearby_member_count.
         exchange(&alice, &bob);
-        let group = alice
-            .create_group("Экипаж".into(), vec![contact.user_id.clone()])
+        let alice_group = alice
+            .list_chats()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == group.group_id)
+            .expect("Alice has group");
+        assert_eq!(alice_group.kind, ChatKind::Group);
+        assert_eq!(alice_group.nearby_member_count, 1);
+
+        let sent = alice
+            .send_text_message(group.group_id.clone(), "групповой ключ работает".into(), None)
             .unwrap();
-        assert_eq!(group.kind, ChatKind::Group);
         exchange(&alice, &bob);
 
-        let bob_chats = bob.list_chats().unwrap();
-        assert!(bob_chats
+        let bob_messages = bob.get_messages(group.group_id.clone(), 50, None).unwrap();
+        let incoming = bob_messages
             .iter()
-            .any(|c| c.id == group.id && c.title == "Экипаж"));
+            .find(|m| m.text == "групповой ключ работает")
+            .expect("Bob receives encrypted group text");
+        assert_eq!(incoming.sender_name, "Alice");
+        assert_eq!(incoming.sender_id, alice.get_identity().unwrap().unwrap().user_id);
+
+        // Bob replies with reply_to_id.
+        bob.send_text_message(
+            group.group_id.clone(),
+            "принято!".into(),
+            Some(sent.id.clone()),
+        )
+        .unwrap();
+        exchange(&alice, &bob);
+        let alice_messages = alice.get_messages(group.group_id.clone(), 50, None).unwrap();
+        let reply = alice_messages
+            .iter()
+            .find(|m| m.text == "принято!")
+            .expect("Alice receives reply");
+        assert_eq!(reply.reply_to_id.as_deref(), Some(sent.id.as_str()));
+        assert_eq!(reply.sender_name, "Bob");
+    }
+
+    #[test]
+    fn qr_group_transit_node_relays_without_reading_or_learning_members() {
+        let (alice, bob, _a, _b) = engine_pair();
+        let carol_dir = tempfile::tempdir().unwrap();
+        let carol = RelayEngine::new(
+            carol_dir.path().join("relay.sqlite").to_string_lossy().into_owned(),
+            carol_dir.path().join("media").to_string_lossy().into_owned(),
+        )
+        .unwrap();
+        carol.init_identity("Carol".into()).unwrap();
+
+        let group = alice.create_group("Тайный чат".into()).unwrap();
+        let qr = alice.export_group_qr(group.group_id.clone()).unwrap();
+        bob.join_group_from_qr(qr).unwrap();
+        // Drain Bob's initial presence before testing transit.
+        let _ = bob.pop_outbound_packets(4096, 64).unwrap();
 
         alice
-            .send_text_message(group.id.clone(), "групповой ключ работает".into(), None)
+            .send_text_message(group.group_id.clone(), "секрет через Кэрол".into(), None)
+            .unwrap();
+        let frames = alice.pop_outbound_packets(4096, 512).unwrap();
+        for frame in frames {
+            let events = carol.on_bytes_received("link".into(), frame.bytes).unwrap();
+            assert!(events.messages.is_empty());
+        }
+        // Carol does not have the group or any messages in it.
+        assert!(carol
+            .list_chats()
+            .unwrap()
+            .iter()
+            .all(|c| c.id != group.group_id));
+        assert!(carol
+            .get_messages(group.group_id.clone(), 20, None)
+            .unwrap()
+            .is_empty());
+        assert!(carol.get_stats().unwrap().relay_pool_packets >= 1);
+
+        // Carol forwards to Bob.
+        let forwarded = flush(&carol, &bob);
+        assert!(forwarded > 0);
+        let bob_messages = bob.get_messages(group.group_id, 50, None).unwrap();
+        assert!(bob_messages.iter().any(|m| m.text == "секрет через Кэрол"));
+    }
+
+    #[test]
+    fn qr_group_media_chunks_reassemble_without_contacts() {
+        let (alice, bob, _a, _b) = engine_pair();
+        let group = alice.create_group("Медиа группа".into()).unwrap();
+        let qr = alice.export_group_qr(group.group_id.clone()).unwrap();
+        bob.join_group_from_qr(qr).unwrap();
+        exchange(&alice, &bob);
+
+        let work = tempfile::tempdir().unwrap();
+        let original = work.path().join("voice.m4a");
+        let payload: Vec<u8> = (0..9_500u32).map(|n| ((n * 17) % 253) as u8).collect();
+        std::fs::write(&original, &payload).unwrap();
+
+        alice
+            .send_media_message(
+                group.group_id.clone(),
+                original.to_string_lossy().into_owned(),
+                MediaType::Voice,
+            )
             .unwrap();
         exchange(&alice, &bob);
-        let messages = bob.get_messages(group.id.clone(), 50, None).unwrap();
-        assert!(messages.iter().any(|m| m.text == "групповой ключ работает"));
+
+        let bob_msgs = bob.get_messages(group.group_id, 50, None).unwrap();
+        let media_msg = bob_msgs
+            .iter()
+            .find(|m| m.media.is_some())
+            .expect("Bob must receive group voice message");
+        let media = media_msg.media.as_ref().unwrap();
+        assert!(media.complete);
+        assert_eq!(media.media_type, MediaType::Voice);
+        assert_eq!(std::fs::read(media.file_path.as_ref().unwrap()).unwrap(), payload);
+    }
+
+    #[test]
+    fn qr_group_rejects_forged_inner_signature() {
+        let (alice, bob, _a, _b) = engine_pair();
+        let group = alice.create_group("Защита".into()).unwrap();
+        let qr = alice.export_group_qr(group.group_id.clone()).unwrap();
+        bob.join_group_from_qr(qr).unwrap();
+
+        // Forge a packet where outer packet signature is by Alice, but inner
+        // GroupMessageEnvelope claims a tampered sender_pubkey or invalid inner signature.
+        let me = alice.require_identity().unwrap();
+        let group_id_bytes = decode_group_id_hex(&group.group_id).unwrap();
+        let key: [u8; 32] = group.group_key.try_into().unwrap();
+        let env = GroupMessageEnvelope {
+            version: PROTOCOL_VERSION,
+            group_id: group.group_id.clone(),
+            message_id: new_message_id(),
+            sender_pubkey: me.ed25519_public(),
+            sender_nickname: "Alice".into(),
+            timestamp_ms: now_ms(),
+            reply_to_id: None,
+            content: GroupMessageContent::Text {
+                text: "подделка".into(),
+            },
+            signature: [0x55; 64],
+        };
+        let plaintext = env.encode().unwrap();
+        let nonce = crypto::random_nonce();
+        let header = PacketHeader {
+            version: PROTOCOL_VERSION,
+            kind: WireKind::GroupMessage,
+            packet_id: new_packet_id(),
+            sender_id: me.user_id(),
+            sender_ed25519: me.ed25519_public(),
+            sender_x25519: me.x25519_public(),
+            ephemeral_x25519: [0u8; 32],
+            recipient_tag: group_id_bytes,
+            created_at_ms: now_ms(),
+            expires_at_ms: now_ms() + RELAY_RETENTION_MS,
+            crypto: CryptoMode::GroupKey,
+            nonce,
+            payload_len: (plaintext.len() + 16) as u32,
+        };
+        let aad = bincode::serialize(&header).unwrap();
+        let ciphertext = crypto::aead_encrypt(&key, &nonce, &aad, &plaintext).unwrap();
+        let mut packet = crypto::sign_packet(header, ciphertext, me.signing_key()).unwrap();
+        packet.ttl = 5;
+        crypto::mine_pow(&mut packet, alice.pow_difficulty.load(Ordering::Relaxed));
+
+        let events = bob.on_bytes_received("ble".into(), packet.encode().unwrap()).unwrap();
+        assert!(!events.warnings.is_empty());
+        assert!(bob
+            .get_messages(group.group_id, 20, None)
+            .unwrap()
+            .iter()
+            .all(|m| m.text != "подделка"));
     }
 
     #[test]
@@ -2859,5 +3638,144 @@ mod tests {
         let bob_stats = bob.get_stats().unwrap();
         assert_eq!(bob_stats.outbox_packets, 0);
         assert!(alice_stats.outbox_packets <= 1);
+    }
+
+    #[test]
+    fn qr_group_delete_allowed_only_for_creator() {
+        let (alice, bob, _a, _b) = engine_pair();
+        let group = alice.create_group("Только создатель".into()).unwrap();
+        let qr = alice.export_group_qr(group.group_id.clone()).unwrap();
+        bob.join_group_from_qr(qr).unwrap();
+        exchange(&alice, &bob);
+
+        let alice_summary = alice
+            .list_chats()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == group.group_id)
+            .unwrap();
+        let bob_summary = bob
+            .list_chats()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == group.group_id)
+            .unwrap();
+        assert!(alice_summary.can_delete);
+        assert!(!bob_summary.can_delete);
+
+        // Non-creator cannot delete the group.
+        assert!(bob.delete_chat(group.group_id.clone(), false).is_err());
+        assert!(bob.delete_chat(group.group_id.clone(), true).is_err());
+        assert!(bob
+            .list_chats()
+            .unwrap()
+            .iter()
+            .any(|c| c.id == group.group_id));
+
+        // Creator deletes the group for everyone.
+        alice.delete_chat(group.group_id.clone(), true).unwrap();
+        assert!(alice
+            .list_chats()
+            .unwrap()
+            .iter()
+            .all(|c| c.id != group.group_id));
+
+        exchange(&alice, &bob);
+        assert!(bob
+            .list_chats()
+            .unwrap()
+            .iter()
+            .all(|c| c.id != group.group_id));
+    }
+
+    #[test]
+    fn direct_chat_delete_for_self_and_for_both() {
+        let (alice, bob, _a, _b) = engine_pair();
+        let bob_contact = alice
+            .add_contact_from_qr(bob.qr_payload().unwrap())
+            .unwrap();
+        exchange(&alice, &bob);
+        let chat_id = bob_contact.direct_chat_id;
+
+        alice
+            .send_text_message(chat_id.clone(), "сообщение 1".into(), None)
+            .unwrap();
+        exchange(&alice, &bob);
+
+        // Bob deletes only for himself.
+        bob.delete_chat(chat_id.clone(), false).unwrap();
+        assert!(bob.list_chats().unwrap().iter().all(|c| c.id != chat_id));
+        assert!(alice.list_chats().unwrap().iter().any(|c| c.id == chat_id));
+
+        // Alice sends another message, which recreates the direct chat on Bob.
+        alice
+            .send_text_message(chat_id.clone(), "сообщение 2".into(), None)
+            .unwrap();
+        exchange(&alice, &bob);
+        assert!(bob.list_chats().unwrap().iter().any(|c| c.id == chat_id));
+
+        // Bob deletes for both participants.
+        bob.delete_chat(chat_id.clone(), true).unwrap();
+        assert!(bob.list_chats().unwrap().iter().all(|c| c.id != chat_id));
+        exchange(&bob, &alice);
+        assert!(alice.list_chats().unwrap().iter().all(|c| c.id != chat_id));
+    }
+
+    #[test]
+    fn qr_group_any_member_can_leave_and_zero_members_auto_deletes() {
+        let (alice, bob, _a, _b) = engine_pair();
+        let group = alice.create_group("Отряд".into()).unwrap();
+        let qr = alice.export_group_qr(group.group_id.clone()).unwrap();
+        bob.join_group_from_qr(qr).unwrap();
+        exchange(&alice, &bob);
+
+        // Bob (regular member) leaves the group.
+        bob.leave_group(group.group_id.clone()).unwrap();
+        assert!(bob
+            .list_chats()
+            .unwrap()
+            .iter()
+            .all(|c| c.id != group.group_id));
+
+        // Alice receives Bob's leave notification; group still exists for Alice.
+        exchange(&bob, &alice);
+        let alice_msgs = alice.get_messages(group.group_id.clone(), 50, None).unwrap();
+        assert!(alice_msgs
+            .iter()
+            .any(|m| m.kind == MessageKind::System && m.text.contains("Bob")));
+        let alice_group = alice
+            .list_chats()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == group.group_id)
+            .unwrap();
+        assert_eq!(alice_group.member_count, 1);
+
+        // Alice (creator) also leaves -> now 0 members remain -> group is deleted everywhere.
+        alice.leave_group(group.group_id.clone()).unwrap();
+        assert!(alice
+            .list_chats()
+            .unwrap()
+            .iter()
+            .all(|c| c.id != group.group_id));
+
+        // Also verify automatic deletion when chat_members drops to 0 on a node.
+        let (carol_a, carol_b, _ca, _cb) = engine_pair();
+        let g2 = carol_a.create_group("Пустая".into()).unwrap();
+        let qr2 = carol_a.export_group_qr(g2.group_id.clone()).unwrap();
+        carol_b.join_group_from_qr(qr2).unwrap();
+        exchange(&carol_a, &carol_b);
+        // Simulate carol_b's local membership row removed while carol_a leaves.
+        let _ = carol_b
+            .db
+            .remove_group_member(&g2.group_id, &carol_b.require_identity().unwrap().user_id())
+            .unwrap();
+        carol_a.leave_group(g2.group_id.clone()).unwrap();
+        exchange(&carol_a, &carol_b);
+        assert!(carol_b
+            .list_chats()
+            .unwrap()
+            .iter()
+            .all(|c| c.id != g2.group_id));
     }
 }

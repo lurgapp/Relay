@@ -8,10 +8,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -48,6 +51,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -85,6 +90,8 @@ import dev.relay.mesh.core.ChatKind
 import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.service.MeshForegroundService
 import dev.relay.mesh.transport.TransportKind
+import dev.relay.mesh.ui.components.DeleteChatDialog
+import dev.relay.mesh.ui.components.LeaveGroupDialog
 import dev.relay.mesh.ui.components.LocalPulseDot
 import dev.relay.mesh.ui.components.MeshAvatar
 import dev.relay.mesh.ui.theme.LocalRelayColors
@@ -120,7 +127,10 @@ fun ChatsScreen(
     val nodeCount by vm.nodeCount.collectAsStateWithLifecycle()
     val meshRunning by coordinator.running.collectAsStateWithLifecycle()
     var showMyQr by rememberSaveable { mutableStateOf(false) }
+    var showCreateGroup by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var chatToDelete by remember { mutableStateOf<ChatSummary?>(null) }
+    var groupToLeave by remember { mutableStateOf<ChatSummary?>(null) }
     var permissionsOk by remember { mutableStateOf(hasBluetoothPermissions(context)) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -154,6 +164,7 @@ fun ChatsScreen(
                 active = meshRunning || nodeCount > 0,
                 nodeCount = nodeCount,
                 onStatus = { Haptics.click(view); showDiagnostics = true },
+                onCreateGroup = { Haptics.click(view); showCreateGroup = true },
                 onMyQr = { Haptics.click(view); showMyQr = true },
                 onSettings = { Haptics.click(view); onOpenSettings() },
             )
@@ -182,7 +193,7 @@ fun ChatsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "ЛИЧНЫЕ ЧАТЫ",
+                    "ЧАТЫ И ГРУППЫ",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.muted,
                     fontWeight = FontWeight.SemiBold,
@@ -213,6 +224,15 @@ fun ChatsScreen(
                         ChatRow(
                             chat = chat,
                             onClick = { Haptics.tick(view); onOpenChat(chat.id) },
+                            onLongClick = {
+                                if (chat.canDelete) {
+                                    Haptics.heavy(view)
+                                    chatToDelete = chat
+                                } else if (chat.kind == ChatKind.GROUP) {
+                                    Haptics.heavy(view)
+                                    groupToLeave = chat
+                                }
+                            },
                         )
                     }
                 }
@@ -234,6 +254,59 @@ fun ChatsScreen(
         NetworkDiagnosticsSheet(
             nodeCount = nodeCount,
             onDismiss = { showDiagnostics = false },
+        )
+    }
+
+    if (showCreateGroup) {
+        CreateGroupSheet(
+            onDismiss = { showCreateGroup = false },
+            onCreate = { name, onDone, onError ->
+                vm.createGroup(
+                    name = name,
+                    onCreated = { group ->
+                        onDone()
+                        showCreateGroup = false
+                        onOpenChat(group.groupId)
+                    },
+                    onError = onError,
+                )
+            },
+        )
+    }
+
+    chatToDelete?.let { target ->
+        DeleteChatDialog(
+            chat = target,
+            onDismiss = { chatToDelete = null },
+            onConfirm = { forEveryone ->
+                chatToDelete = null
+                vm.deleteChat(target.id, forEveryone) { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onLeaveGroup = if (target.kind == ChatKind.GROUP) {
+                {
+                    chatToDelete = null
+                    vm.leaveGroup(target.id) { msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    groupToLeave?.let { target ->
+        LeaveGroupDialog(
+            chat = target,
+            onDismiss = { groupToLeave = null },
+            onConfirm = {
+                groupToLeave = null
+                vm.leaveGroup(target.id) { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
         )
     }
 
@@ -326,6 +399,7 @@ private fun ChatsHeader(
     active: Boolean,
     nodeCount: Int,
     onStatus: () -> Unit,
+    onCreateGroup: () -> Unit,
     onMyQr: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -344,6 +418,12 @@ private fun ChatsHeader(
                 color = colors.text,
             )
             Spacer(Modifier.weight(1f))
+            HeaderAction(
+                icon = Icons.Rounded.GroupAdd,
+                description = "Создать группу",
+                onClick = onCreateGroup,
+            )
+            Spacer(Modifier.width(8.dp))
             HeaderAction(
                 icon = Icons.Rounded.QrCode2,
                 description = "Мой QR",
@@ -608,8 +688,13 @@ private fun EmptyPersonalChats(onScan: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRow(chat: ChatSummary, onClick: () -> Unit) {
+private fun ChatRow(
+    chat: ChatSummary,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     val colors = LocalRelayColors.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -621,7 +706,12 @@ private fun ChatRow(chat: ChatSummary, onClick: () -> Unit) {
             .clip(shape)
             .background(if (pressed) colors.surfaceAlt else colors.card)
             .border(1.dp, colors.cardLine, shape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 13.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -638,6 +728,15 @@ private fun ChatRow(chat: ChatSummary, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (chat.kind == ChatKind.GROUP) {
+                    Icon(
+                        Icons.Rounded.Groups,
+                        contentDescription = "Группа",
+                        tint = colors.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
                 Text(
                     text = chat.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -647,6 +746,23 @@ private fun ChatRow(chat: ChatSummary, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (chat.kind == ChatKind.GROUP) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.accentSoft)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            "ГРУППА",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            color = colors.accent,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
+                        )
+                    }
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = formatChatTime(chat.lastMessageAtMs),
@@ -660,7 +776,7 @@ private fun ChatRow(chat: ChatSummary, onClick: () -> Unit) {
                     text = chat.lastMessagePreview.ifBlank {
                         when (chat.kind) {
                             ChatKind.BROADCAST -> "TTL 2 прыжка"
-                            ChatKind.GROUP -> "${chat.memberCount} участников"
+                            ChatKind.GROUP -> "Рядом: ${chat.nearbyMemberCount} • Приватная группа"
                             ChatKind.DIRECT -> "Личный E2EE-чат"
                         }
                     },
@@ -670,10 +786,6 @@ private fun ChatRow(chat: ChatSummary, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (chat.kind == ChatKind.GROUP) {
-                    Spacer(Modifier.width(5.dp))
-                    Icon(Icons.Rounded.Groups, contentDescription = null, tint = colors.muted, modifier = Modifier.size(13.dp))
-                }
                 if (unread) {
                     Spacer(Modifier.width(8.dp))
                     Box(
@@ -734,6 +846,112 @@ private fun ScanFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Сканировать QR собеседника", tint = Color.White, modifier = Modifier.size(24.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreateGroupSheet(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, onDone: () -> Unit, onError: (String) -> Unit) -> Unit,
+) {
+    val colors = LocalRelayColors.current
+    val view = LocalView.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var name by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!busy) onDismiss() },
+        sheetState = sheetState,
+        containerColor = colors.card,
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.cardLine),
+            )
+        },
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, bottom = 28.dp),
+        ) {
+            Text(
+                "Создать группу",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.text,
+            )
+            Text(
+                "Приватный офлайн-чат с шифрованием ChaCha20-Poly1305. После создания покажите QR-код участникам.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.muted,
+                modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = {
+                    if (it.length <= 64) {
+                        name = it
+                        error = null
+                    }
+                },
+                singleLine = true,
+                label = { Text("Название группы") },
+                placeholder = { Text("Например: Экипаж") },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = colors.text,
+                    unfocusedTextColor = colors.text,
+                    cursorColor = colors.accent,
+                    focusedBorderColor = colors.accent,
+                    unfocusedBorderColor = colors.cardLine,
+                    focusedLabelColor = colors.accent,
+                    unfocusedLabelColor = colors.muted,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (error != null) {
+                Text(
+                    error!!,
+                    color = colors.danger,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = {
+                    val trimmed = name.trim()
+                    if (trimmed.isEmpty() || busy) return@Button
+                    Haptics.click(view)
+                    busy = true
+                    error = null
+                    onCreate(
+                        trimmed,
+                        { busy = false },
+                        { msg ->
+                            busy = false
+                            error = msg
+                        },
+                    )
+                },
+                enabled = name.trim().isNotEmpty() && !busy,
+                shape = RoundedCornerShape(13.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text("Создать", fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 

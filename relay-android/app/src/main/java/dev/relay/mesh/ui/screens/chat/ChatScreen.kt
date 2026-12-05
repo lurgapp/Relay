@@ -2,7 +2,9 @@ package dev.relay.mesh.ui.screens.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,14 +72,24 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -102,17 +114,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -130,7 +146,11 @@ import dev.relay.mesh.core.Message
 import dev.relay.mesh.core.MessageStatus
 import dev.relay.mesh.media.MediaPipeline
 import dev.relay.mesh.media.VoiceRecorder
+import dev.relay.mesh.service.ActiveChatTracker
+import dev.relay.mesh.service.MessageNotifications
 import dev.relay.mesh.ui.components.ChatBackdrop
+import dev.relay.mesh.ui.components.DeleteChatDialog
+import dev.relay.mesh.ui.components.LeaveGroupDialog
 import dev.relay.mesh.ui.components.LocalPulseDot
 import dev.relay.mesh.ui.components.MeshAvatar
 import dev.relay.mesh.ui.components.MessageBubble
@@ -142,6 +162,7 @@ import dev.relay.mesh.ui.viewmodel.ChatViewModel
 import dev.relay.mesh.ui.viewmodel.RelayViewModelFactory
 import dev.relay.mesh.util.Haptics
 import dev.relay.mesh.util.formatDuration
+import dev.relay.mesh.util.generateQrBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,6 +173,8 @@ import kotlin.math.abs
 fun ChatScreen(
     chatId: String,
     closing: Boolean = false,
+    targetMessageId: String? = null,
+    targetNonce: Long = 0L,
     onBack: () -> Unit,
     onRequestClose: () -> Unit = onBack,
     onSwipeProgress: (Float) -> Unit = {},
@@ -178,7 +201,12 @@ fun ChatScreen(
     val inputFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     var showInfo by remember { mutableStateOf(false) }
+    var showGroupQr by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showLeaveConfirm by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Message?>(null) }
+    var pendingScrollMessageId by remember(chatId, targetNonce) { mutableStateOf(targetMessageId) }
+    var highlightedMessageId by remember { mutableStateOf<String?>(null) }
     val recorder = remember { VoiceRecorder(context) }
     var recording by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf(false) }
@@ -193,7 +221,14 @@ fun ChatScreen(
         vm.clearError()
     }
 
-    DisposableEffect(Unit) { onDispose { recorder.cancel() } }
+    DisposableEffect(chatId) {
+        ActiveChatTracker.setActiveChat(chatId)
+        MessageNotifications.clearChat(context, chatId)
+        onDispose {
+            ActiveChatTracker.clearActiveChatIf(chatId)
+            recorder.cancel()
+        }
+    }
     LaunchedEffect(recording) {
         while (recording) { recorder.tick(); delay(80) }
     }
@@ -208,10 +243,18 @@ fun ChatScreen(
             voiceLevel = next.average().toFloat().coerceIn(0f, 1f)
         }
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(chatId) {
         repository.events.collect { events ->
+            if (events.deletedChatIds.contains(chatId)) {
+                Toast.makeText(context, "Чат удалён", Toast.LENGTH_SHORT).show()
+                keyboard?.hide()
+                focus.clearFocus(force = true)
+                onBack()
+                return@collect
+            }
             if (events.messages.any { it.chatId == chatId && !it.isOutgoing && it.kind != dev.relay.mesh.core.MessageKind.SYSTEM }) {
                 Haptics.tick(view)
+                MessageNotifications.clearChat(context, chatId)
             }
         }
     }
@@ -376,10 +419,28 @@ fun ChatScreen(
                 onRequestClose()
             },
             onInfo = { showInfo = true },
+            onGroupQr = { showGroupQr = true },
+            onLeaveGroup = { showLeaveConfirm = true },
+            onDelete = { showDeleteConfirm = true },
         )
         val listState = rememberLazyListState()
+        LaunchedEffect(messages, pendingScrollMessageId) {
+            val targetId = pendingScrollMessageId ?: return@LaunchedEffect
+            val idx = messages.indexOfFirst { it.id == targetId }
+            if (idx >= 0) {
+                listState.animateScrollToItem(idx + 1)
+                highlightedMessageId = targetId
+                pendingScrollMessageId = null
+                delay(1800)
+                if (highlightedMessageId == targetId) {
+                    highlightedMessageId = null
+                }
+            }
+        }
         LaunchedEffect(messages.size) {
-            if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+            if (messages.isNotEmpty() && pendingScrollMessageId == null) {
+                listState.animateScrollToItem(messages.lastIndex + 1)
+            }
         }
         Box(
             Modifier
@@ -391,6 +452,7 @@ fun ChatScreen(
             if (messages.isEmpty()) {
                 EmptyChat(chat?.kind ?: ChatKind.DIRECT)
             } else {
+                val messagesById = remember(messages) { messages.associateBy { it.id } }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -404,6 +466,8 @@ fun ChatScreen(
                         LiveMessageBubble(
                             message = message,
                             showSender = chat?.kind != ChatKind.DIRECT && !message.isOutgoing,
+                            replyPreview = message.replyToId?.let { messagesById[it] },
+                            highlighted = message.id == highlightedMessageId,
                             onReply = { vm.setReply(it); Haptics.tick(view) },
                             onOpenMedia = { preview = it },
                         )
@@ -480,16 +544,102 @@ fun ChatScreen(
                         else -> "Личный чат"
                     })
                     InfoRow("Узлов в радиусе", nodeCount.toString())
-                    InfoRow("Участников", (chat?.memberCount ?: 0).toString())
-                    InfoRow("TTL", if (chat?.kind == ChatKind.BROADCAST) "2 прыжка" else "7 прыжков")
+                    if (chat?.kind == ChatKind.GROUP) {
+                        InfoRow("Участников рядом", (chat?.nearbyMemberCount ?: 0u).toString())
+                    } else {
+                        InfoRow("Участников", (chat?.memberCount ?: 0).toString())
+                    }
+                    InfoRow("TTL", when (chat?.kind) {
+                        ChatKind.BROADCAST -> "2 прыжка"
+                        ChatKind.GROUP -> "5 прыжков"
+                        else -> "7 прыжков"
+                    })
                     InfoRow("Шифрование", when (chat?.kind) {
                         ChatKind.BROADCAST -> "Ed25519 подпись"
-                        ChatKind.GROUP -> "Sender Key + ChaCha20"
+                        ChatKind.GROUP -> "ChaCha20-Poly1305 + Ed25519"
                         else -> "Noise XX + ChaCha20"
                     })
+                    if (chat?.kind == ChatKind.GROUP) {
+                        InfoRow("Удаление группы", if (chat?.canDelete == true) "Вы создатель" else "Только создатель")
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Понятно") } },
+            dismissButton = when {
+                chat?.canDelete == true -> {
+                    {
+                        TextButton(
+                            onClick = {
+                                showInfo = false
+                                showDeleteConfirm = true
+                            },
+                        ) {
+                            Text(
+                                if (chat?.kind == ChatKind.GROUP) "Удалить группу" else "Удалить чат",
+                                color = colors.danger,
+                            )
+                        }
+                    }
+                }
+                chat?.kind == ChatKind.GROUP -> {
+                    {
+                        TextButton(
+                            onClick = {
+                                showInfo = false
+                                showLeaveConfirm = true
+                            },
+                        ) {
+                            Text("Покинуть группу", color = colors.danger)
+                        }
+                    }
+                }
+                else -> null
+            },
+        )
+    }
+
+    if (showDeleteConfirm) {
+        chat?.takeIf { it.canDelete }?.let { target ->
+            DeleteChatDialog(
+                chat = target,
+                onDismiss = { showDeleteConfirm = false },
+                onConfirm = { forEveryone ->
+                    showDeleteConfirm = false
+                    hideKeyboard()
+                    vm.deleteChat(forEveryone) { onBack() }
+                },
+                onLeaveGroup = if (target.kind == ChatKind.GROUP) {
+                    {
+                        showDeleteConfirm = false
+                        hideKeyboard()
+                        vm.leaveGroup { onBack() }
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
+
+    if (showLeaveConfirm) {
+        chat?.takeIf { it.kind == ChatKind.GROUP }?.let { target ->
+            LeaveGroupDialog(
+                chat = target,
+                onDismiss = { showLeaveConfirm = false },
+                onConfirm = {
+                    showLeaveConfirm = false
+                    hideKeyboard()
+                    vm.leaveGroup { onBack() }
+                },
+            )
+        }
+    }
+
+    if (showGroupQr && chat?.kind == ChatKind.GROUP) {
+        GroupQrSheet(
+            groupId = chatId,
+            groupName = chat?.title ?: "Группа",
+            onDismiss = { showGroupQr = false },
         )
     }
 
@@ -530,6 +680,8 @@ private fun Modifier.hideKeyboardOnSwipeDown(
 private fun LiveMessageBubble(
     message: Message,
     showSender: Boolean,
+    replyPreview: Message?,
+    highlighted: Boolean,
     onReply: (Message) -> Unit,
     onOpenMedia: (Message) -> Unit,
 ) {
@@ -541,14 +693,26 @@ private fun LiveMessageBubble(
         showSender = showSender,
         onReply = onReply,
         onOpenMedia = onOpenMedia,
+        replyPreview = replyPreview,
+        highlighted = highlighted,
     )
 }
 
 @Composable
-private fun ChatHeader(chat: ChatSummary?, peerCount: Int, onBack: () -> Unit, onInfo: () -> Unit) {
+private fun ChatHeader(
+    chat: ChatSummary?,
+    peerCount: Int,
+    onBack: () -> Unit,
+    onInfo: () -> Unit,
+    onGroupQr: () -> Unit,
+    onLeaveGroup: () -> Unit,
+    onDelete: () -> Unit,
+) {
     val colors = LocalRelayColors.current
     val view = LocalView.current
     val kind = chat?.kind ?: ChatKind.DIRECT
+    val nearbyMembers = (chat?.nearbyMemberCount ?: 0u).toInt()
+    var menuExpanded by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -579,23 +743,214 @@ private fun ChatHeader(chat: ChatSummary?, peerCount: Int, onBack: () -> Unit, o
                 overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (kind == ChatKind.BROADCAST) {
-                    LocalPulseDot(active = peerCount > 0, color = colors.online)
+                if (kind == ChatKind.BROADCAST || kind == ChatKind.GROUP) {
+                    val dotActive = if (kind == ChatKind.BROADCAST) peerCount > 0 else nearbyMembers > 0
+                    LocalPulseDot(active = dotActive, color = if (dotActive) colors.online else colors.muted)
                     Spacer(Modifier.width(5.dp))
                 }
                 Text(
                     text = when (kind) {
                         ChatKind.BROADCAST -> "$peerCount узла • радиус 2 прыжка"
-                        ChatKind.GROUP -> "${chat?.memberCount ?: 0} участников"
+                        ChatKind.GROUP -> "${participantLabel(nearbyMembers)} рядом"
                         ChatKind.DIRECT -> "в радиусе • 1 прыжок (BLE)"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.accent,
+                    color = if (kind == ChatKind.GROUP && nearbyMembers == 0) colors.muted else colors.accent,
                 )
             }
         }
-        SecurityBadge(kind)
-        Spacer(Modifier.width(10.dp))
+        if (kind == ChatKind.GROUP) {
+            IconButton(onClick = { Haptics.click(view); onGroupQr() }) {
+                Icon(
+                    Icons.Rounded.QrCode2,
+                    contentDescription = "QR-код группы",
+                    tint = colors.accent,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        } else {
+            SecurityBadge(kind)
+        }
+        if (kind != ChatKind.BROADCAST) {
+            Box {
+                IconButton(onClick = { Haptics.click(view); menuExpanded = true }) {
+                    Icon(
+                        Icons.Rounded.MoreVert,
+                        contentDescription = "Меню чата",
+                        tint = colors.muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = colors.surface,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Информация", color = colors.text) },
+                        onClick = {
+                            menuExpanded = false
+                            onInfo()
+                        },
+                    )
+                    if (kind == ChatKind.GROUP) {
+                        DropdownMenuItem(
+                            text = { Text("QR-код группы", color = colors.text) },
+                            onClick = {
+                                menuExpanded = false
+                                onGroupQr()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Покинуть группу",
+                                    color = if (chat?.canDelete == true) colors.text else colors.danger,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onLeaveGroup()
+                            },
+                        )
+                    }
+                    if (chat?.canDelete == true) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (kind == ChatKind.GROUP) "Удалить группу" else "Удалить чат",
+                                    color = colors.danger,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            },
+                        )
+                    }
+                }
+            }
+        } else {
+            Spacer(Modifier.width(10.dp))
+        }
+    }
+}
+
+private fun participantLabel(count: Int): String {
+    val mod10 = count % 10
+    val mod100 = count % 100
+    val word = when {
+        mod10 == 1 && mod100 != 11 -> "участник"
+        mod10 in 2..4 && mod100 !in 12..14 -> "участника"
+        else -> "участников"
+    }
+    return "$count $word"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GroupQrSheet(
+    groupId: String,
+    groupName: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val colors = LocalRelayColors.current
+    val clipboard = LocalClipboardManager.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var payload by remember { mutableStateOf("") }
+    var qr by remember { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(groupId) {
+        runCatching {
+            val uri = withContext(Dispatchers.IO) { RelayRuntime.repository.exportGroupQr(groupId) }
+            payload = uri
+            qr = withContext(Dispatchers.IO) { generateQrBitmap(uri, 720) }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.card,
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.cardLine),
+            )
+        },
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = groupName,
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.text,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Text(
+                text = "Покажите этот QR-код участнику, чтобы он присоединился к группе без интернета",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
+            )
+            Box(
+                Modifier
+                    .size(210.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.White)
+                    .border(1.dp, colors.cardLine, RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                qr?.let {
+                    Image(
+                        bitmap = it.asImageBitmap(),
+                        contentDescription = "QR-приглашение в группу",
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = {
+                    if (payload.isNotEmpty()) {
+                        clipboard.setText(AnnotatedString(payload))
+                        Haptics.tick(view)
+                        Toast.makeText(context, "Ключ приглашения скопирован", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                enabled = payload.isNotEmpty(),
+                shape = RoundedCornerShape(13.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text("Скопировать ключ приглашения", fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
+                },
+                shape = RoundedCornerShape(13.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+            ) {
+                Text("Закрыть", color = colors.text)
+            }
+        }
     }
 }
 

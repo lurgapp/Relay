@@ -118,14 +118,25 @@ fun AddContactScreen(
 
     fun accept(payload: String) {
         if (received || busy) return
+        val trimmed = payload.trim()
+        if (trimmed.isEmpty()) return
         busy = true
         manualError = null
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { RelayRuntime.repository.addContact(payload) } }
-                .onSuccess { contact ->
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (trimmed.startsWith("relay://group", ignoreCase = true)) {
+                        RelayRuntime.repository.joinGroupFromQr(trimmed).groupId
+                    } else {
+                        RelayRuntime.repository.addContact(trimmed).directChatId
+                    }
+                }
+            }
+            result
+                .onSuccess { chatId ->
                     received = true
                     Haptics.heavy(view)
-                    onContactAdded(contact.directChatId)
+                    onContactAdded(chatId)
                 }
                 .onFailure { manualError = it.message ?: "Ключ не распознан" }
             busy = false
@@ -181,7 +192,7 @@ fun AddContactScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = if (received) "Ключ получен" else "Наведите камеру на QR-код собеседника, чтобы добавить его без интернета",
+                        text = if (received) "Готово" else "Наведите камеру на QR-код собеседника или приглашение в группу Relay",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.88f),
                         textAlign = TextAlign.Center,
@@ -306,9 +317,9 @@ private fun ManualKeyPanel(
             Icon(Icons.Rounded.Keyboard, contentDescription = null, tint = colors.accent, modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.height(20.dp))
-        Text("Публичный ключ", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+        Text("Ключ или приглашение", style = MaterialTheme.typography.headlineMedium, color = Color.White)
         Text(
-            "Вставьте строку приглашения relay://id/v1/… или отпечаток ключа, полученный от собеседника.",
+            "Вставьте строку контакта relay://id/v1/… или приглашение в группу relay://group?…",
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.62f),
             modifier = Modifier.padding(top = 8.dp),
@@ -319,7 +330,7 @@ private fun ManualKeyPanel(
             onValueChange = { value = it; },
             minLines = 3,
             maxLines = 5,
-            placeholder = { Text("relay://id/v1/…", color = Color.White.copy(alpha = 0.35f)) },
+            placeholder = { Text("relay://id/v1/… или relay://group?…", color = Color.White.copy(alpha = 0.35f)) },
             shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             colors = OutlinedTextFieldDefaults.colors(

@@ -2,6 +2,7 @@ mod crypto;
 mod db;
 mod engine;
 mod error;
+mod group;
 mod identity;
 mod models;
 

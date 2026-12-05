@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dev.relay.mesh.RelayRuntime
 import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.core.Contact
+import dev.relay.mesh.core.GroupInfo
 import dev.relay.mesh.core.IdentityInfo
 import dev.relay.mesh.core.MediaType
 import dev.relay.mesh.core.MessageStatus
@@ -90,10 +91,25 @@ class ChatsViewModel(private val repository: RelayRepository) : ViewModel() {
         viewModelScope.launch { runCatching { repository.updateNickname(nickname) } }
     }
 
-    fun createGroup(title: String, memberIds: List<String>, onCreated: (ChatSummary) -> Unit) {
+    fun createGroup(name: String, onCreated: (GroupInfo) -> Unit, onError: (String) -> Unit = {}) {
         viewModelScope.launch {
-            runCatching { repository.createGroup(title, memberIds) }
+            runCatching { repository.createGroup(name) }
                 .onSuccess(onCreated)
+                .onFailure { onError(it.message ?: "Не удалось создать группу") }
+        }
+    }
+
+    fun deleteChat(chatId: String, forEveryone: Boolean, onError: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { repository.deleteChat(chatId, forEveryone) }
+                .onFailure { onError(it.message ?: "Не удалось удалить чат") }
+        }
+    }
+
+    fun leaveGroup(groupId: String, onError: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { repository.leaveGroup(groupId) }
+                .onFailure { onError(it.message ?: "Не удалось покинуть группу") }
         }
     }
 }
@@ -160,6 +176,22 @@ class ChatViewModel(
 
     fun clearError() {
         _error.value = null
+    }
+
+    fun deleteChat(forEveryone: Boolean, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.deleteChat(chatId, forEveryone) }
+                .onSuccess { onDeleted() }
+                .onFailure { _error.value = it.message ?: "Не удалось удалить чат" }
+        }
+    }
+
+    fun leaveGroup(onLeft: () -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.leaveGroup(chatId) }
+                .onSuccess { onLeft() }
+                .onFailure { _error.value = it.message ?: "Не удалось покинуть группу" }
+        }
     }
 }
 

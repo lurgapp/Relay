@@ -27,7 +27,7 @@ PacketHeader {
   recipient_tag: [u8;16],
   created_at_ms: i64,
   expires_at_ms: i64,
-  crypto: CryptoMode,      // 0 bootstrap, 1 Noise, 2 signed-cleartext
+  crypto: CryptoMode,      // 0 bootstrap, 1 Noise, 2 signed-cleartext, 3 group-key
   nonce: [u8;12],          // bootstrap AEAD nonce
   payload_len: u32,        // длина ciphertext
 }
@@ -49,11 +49,14 @@ Noise ciphertext всегда длиннее plaintext на 16 байт, поэ�
 | 5 | SENDER_KEY | 1 |
 | 6 | BROADCAST | 1 |
 | 7 | GROUP_TEXT | 1 |
+| 8 | GROUP_MESSAGE | 1 (2/3 для медиа, 0 для удаления/выхода) |
+| 9 | DELETE_CHAT | 0 |
 
 `recipient_tag`:
 
 - обычный пакет — первые 16 байт `BLAKE3::keyed_hash(ECDH(ephemeral, recipient_x), "relay ephemeral routing tag v1")`;
-- broadcast — константа `RELAY-NEARBY-v01`.
+- broadcast — константа `RELAY-NEARBY-v01`;
+- `GROUP_MESSAGE` — открытый 16-байтовый `group_id` (для фильтрации на узлах без раскрытия состава и содержимого).
 
 `expires_at_ms` не даёт пакету жить в чужом relay pool дольше 48 часов, для
 broadcast — 24 часа.

@@ -6,6 +6,7 @@ import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.core.Contact
 import dev.relay.mesh.core.DeliveryReceipt
 import dev.relay.mesh.core.EngineEvents
+import dev.relay.mesh.core.GroupInfo
 import dev.relay.mesh.core.IdentityInfo
 import dev.relay.mesh.core.MediaProgress
 import dev.relay.mesh.core.MediaType
@@ -14,6 +15,7 @@ import dev.relay.mesh.core.MessageStatus
 import dev.relay.mesh.core.OutboundPacket
 import dev.relay.mesh.core.RelayEngine
 import dev.relay.mesh.core.RelayStats
+import dev.relay.mesh.service.MessageNotifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -232,9 +234,17 @@ class RelayRepository(private val context: Context) {
 
     private suspend fun applyEvents(events: EngineEvents) {
         if (events.messages.isNotEmpty()) mergeMessages(events.messages)
+        if (events.deletedChatIds.isNotEmpty()) {
+            val next = _messages.value.toMutableMap()
+            for (chatId in events.deletedChatIds) {
+                next.remove(chatId)
+                MessageNotifications.clearChat(context, chatId)
+            }
+            _messages.value = next
+        }
         if (events.receipts.isNotEmpty()) applyReceipts(events.receipts)
         if (events.mediaProgress.isNotEmpty()) applyMediaProgress(events.mediaProgress)
-        if (events.messages.isNotEmpty() || events.receipts.isNotEmpty() || events.mediaProgress.isNotEmpty()) {
+        if (events.messages.isNotEmpty() || events.receipts.isNotEmpty() || events.mediaProgress.isNotEmpty() || events.peers.isNotEmpty() || events.deletedChatIds.isNotEmpty()) {
             refreshChats()
         }
         if (events.warnings.isNotEmpty()) {
@@ -302,10 +312,38 @@ class RelayRepository(private val context: Context) {
         _messages.value = next
     }
 
-    suspend fun createGroup(title: String, memberIds: List<String>): ChatSummary {
-        val chat = onEngine { it.createGroup(title, memberIds) }
+    suspend fun createGroup(name: String): GroupInfo {
+        val group = onEngine { it.createGroup(name) }
         refreshChats()
-        return chat
+        return group
+    }
+
+    suspend fun joinGroupFromQr(qrPayload: String): GroupInfo {
+        val group = onEngine { it.joinGroupFromQr(qrPayload) }
+        refreshChats()
+        notifyOutbound()
+        return group
+    }
+
+    suspend fun exportGroupQr(groupId: String): String =
+        onEngine { it.exportGroupQr(groupId) }
+
+    suspend fun deleteChat(chatId: String, forEveryone: Boolean) {
+        onEngine { it.deleteChat(chatId, forEveryone) }
+        _messages.value = _messages.value.toMutableMap().apply { remove(chatId) }
+        MessageNotifications.clearChat(context, chatId)
+        refreshChats()
+        if (forEveryone) {
+            notifyOutbound()
+        }
+    }
+
+    suspend fun leaveGroup(groupId: String) {
+        onEngine { it.leaveGroup(groupId) }
+        _messages.value = _messages.value.toMutableMap().apply { remove(groupId) }
+        MessageNotifications.clearChat(context, groupId)
+        refreshChats()
+        notifyOutbound()
     }
 
     suspend fun listStats(): RelayStats? = if (ready.value) {

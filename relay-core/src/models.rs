@@ -136,6 +136,14 @@ pub struct Message {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GroupInfo {
+    pub group_id: String,
+    pub name: String,
+    pub group_key: Vec<u8>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ChatSummary {
     pub id: String,
     pub title: String,
@@ -144,6 +152,8 @@ pub struct ChatSummary {
     pub last_message_at_ms: i64,
     pub unread_count: u32,
     pub member_count: u32,
+    pub nearby_member_count: u32,
+    pub can_delete: bool,
     pub ttl: u8,
 }
 
@@ -190,6 +200,7 @@ pub struct EngineEvents {
     pub receipts: Vec<DeliveryReceipt>,
     pub media_progress: Vec<MediaProgress>,
     pub peers: Vec<PeerObservation>,
+    pub deleted_chat_ids: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -199,6 +210,7 @@ impl EngineEvents {
         self.receipts.append(&mut other.receipts);
         self.media_progress.append(&mut other.media_progress);
         self.peers.append(&mut other.peers);
+        self.deleted_chat_ids.append(&mut other.deleted_chat_ids);
         self.warnings.append(&mut other.warnings);
     }
 
@@ -236,13 +248,17 @@ pub enum WireKind {
     SenderKey = 5,
     Broadcast = 6,
     GroupText = 7,
+    GroupMessage = 8,
+    DeleteChat = 9,
 }
+
+pub type MeshPacketType = WireKind;
 
 impl WireKind {
     pub fn priority(self) -> u8 {
         match self {
-            Self::Ack | Self::NoiseHandshake => OUTBOX_PRIORITY_ACK,
-            Self::Text | Self::Broadcast | Self::GroupText | Self::SenderKey => {
+            Self::Ack | Self::NoiseHandshake | Self::DeleteChat => OUTBOX_PRIORITY_ACK,
+            Self::Text | Self::Broadcast | Self::GroupText | Self::SenderKey | Self::GroupMessage => {
                 OUTBOX_PRIORITY_TEXT
             }
             Self::MediaManifest => OUTBOX_PRIORITY_MANIFEST,
@@ -260,6 +276,8 @@ impl WireKind {
             Self::SenderKey => "SENDER_KEY",
             Self::Broadcast => "BROADCAST",
             Self::GroupText => "GROUP_TEXT",
+            Self::GroupMessage => "GROUP_MESSAGE",
+            Self::DeleteChat => "DELETE_CHAT",
         }
     }
 }
@@ -272,6 +290,8 @@ pub enum CryptoMode {
     Noise = 1,
     /// Publicly signed cleartext used only by the "nearby" broadcast room.
     SignedCleartext = 2,
+    /// Shared symmetric group_key + ChaCha20-Poly1305 + inner Ed25519 signature.
+    GroupKey = 3,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -485,6 +505,9 @@ pub enum EnvelopeBody {
         text: String,
         reply_to: Option<String>,
     },
+    DeleteChat {
+        chat_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -496,6 +519,81 @@ pub struct GroupPlaintext {
     pub text: String,
     pub reply_to: Option<String>,
     pub timestamp_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupMessageEnvelope {
+    pub version: u8,
+    pub group_id: String,
+    pub message_id: String,
+    pub sender_pubkey: [u8; 32],
+    pub sender_nickname: String,
+    pub timestamp_ms: i64,
+    pub reply_to_id: Option<String>,
+    pub content: GroupMessageContent,
+    #[serde(with = "sig64_serde")]
+    pub signature: [u8; 64],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupMessageContent {
+    Text {
+        text: String,
+    },
+    MediaManifest {
+        manifest: MediaManifest,
+        caption: String,
+    },
+    MediaChunk {
+        media_id: String,
+        index: u32,
+        total: u32,
+        data: Vec<u8>,
+    },
+    Presence,
+    MemberLeft,
+    GroupDeleted,
+}
+
+impl GroupMessageEnvelope {
+    pub fn signing_bytes(&self) -> Result<Vec<u8>> {
+        #[derive(Serialize)]
+        struct Signed<'a> {
+            domain: &'static str,
+            version: u8,
+            group_id: &'a str,
+            message_id: &'a str,
+            sender_pubkey: &'a [u8; 32],
+            sender_nickname: &'a str,
+            timestamp_ms: i64,
+            reply_to_id: &'a Option<String>,
+            content: &'a GroupMessageContent,
+        }
+        Ok(bincode::serialize(&Signed {
+            domain: "relay-group-msg-v1",
+            version: self.version,
+            group_id: &self.group_id,
+            message_id: &self.message_id,
+            sender_pubkey: &self.sender_pubkey,
+            sender_nickname: &self.sender_nickname,
+            timestamp_ms: self.timestamp_ms,
+            reply_to_id: &self.reply_to_id,
+            content: &self.content,
+        })?)
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        Ok(bincode::serialize(self)?)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let env: Self = bincode::deserialize(bytes)
+            .map_err(|_| RelayError::protocol("malformed group message envelope"))?;
+        if env.version != PROTOCOL_VERSION {
+            return Err(RelayError::protocol("unsupported group envelope version"));
+        }
+        Ok(env)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

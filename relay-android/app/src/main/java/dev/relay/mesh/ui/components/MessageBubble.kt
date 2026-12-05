@@ -1,6 +1,8 @@
 package dev.relay.mesh.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,15 @@ import dev.relay.mesh.util.formatBytes
 import dev.relay.mesh.util.formatClock
 import java.io.File
 
+private val senderPalette = listOf(
+    Color(0xFF2AAE9B),
+    Color(0xFF7A6BFF),
+    Color(0xFFE07B39),
+    Color(0xFF3E8EE0),
+    Color(0xFFD65CB2),
+    Color(0xFF6B9E2E),
+)
+
 @Composable
 fun MessageBubble(
     message: Message,
@@ -54,6 +66,8 @@ fun MessageBubble(
     onReply: (Message) -> Unit,
     onOpenMedia: (Message) -> Unit,
     modifier: Modifier = Modifier,
+    replyPreview: Message? = null,
+    highlighted: Boolean = false,
 ) {
     val colors = LocalRelayColors.current
     if (message.kind == MessageKind.SYSTEM) {
@@ -68,13 +82,21 @@ fun MessageBubble(
         RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
     }
     val bubbleColor = if (outgoing) colors.outgoingBubble else colors.incomingBubble
+    val highlightOverlay by animateColorAsState(
+        targetValue = if (highlighted) colors.accent.copy(alpha = 0.22f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 360),
+        label = "bubble-highlight",
+    )
     val textColor = if (outgoing) {
         if (colors.background.luminance() > 0.5f) colors.text else colors.text
     } else colors.text
     val footerColor = if (outgoing) colors.outgoingSub.copy(alpha = 0.9f) else colors.muted
+    val isImage = message.media?.mediaType == MediaType.IMAGE
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .background(highlightOverlay),
         horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
     ) {
         if (outgoing) Spacer(Modifier.width(44.dp))
@@ -87,24 +109,34 @@ fun MessageBubble(
                 modifier = Modifier
                     .clip(shape)
                     .background(bubbleColor)
-                    .then(if (!outgoing && colors.background.luminance() > 0.5f) {
-                        Modifier.border(0.5.dp, colors.line, shape)
-                    } else Modifier)
+                    .then(
+                        if (highlighted) {
+                            Modifier.border(1.5.dp, colors.accent, shape)
+                        } else if (!outgoing && colors.background.luminance() > 0.5f) {
+                            Modifier.border(0.5.dp, colors.line, shape)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(
-                        horizontal = if (message.media?.mediaType == MediaType.IMAGE) 4.dp else 11.dp,
-                        vertical = if (message.media?.mediaType == MediaType.IMAGE) 4.dp else 7.dp,
+                        horizontal = if (isImage) 4.dp else 11.dp,
+                        vertical = if (isImage) 4.dp else 7.dp,
                     ),
             ) {
                 if (showSender && !outgoing) {
+                    val senderColor = senderPalette[(message.senderId.hashCode() and Int.MAX_VALUE) % senderPalette.size]
                     Text(
                         text = message.senderName,
-                        color = colors.accent,
+                        color = senderColor,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 1.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(
+                            horizontal = if (isImage) 7.dp else 1.dp,
+                            vertical = 2.dp,
+                        ),
                     )
                 }
-                message.replyToId?.let { ReplyQuote(outgoing) }
+                message.replyToId?.let { ReplyQuote(replyPreview) }
                 when (message.kind) {
                     MessageKind.IMAGE -> {
                         ImageContent(message, status, onOpenMedia)
@@ -167,7 +199,7 @@ fun MessageBubble(
 private fun Color.luminance(): Float = 0.299f * red + 0.587f * green + 0.114f * blue
 
 @Composable
-private fun ReplyQuote(outgoing: Boolean) {
+private fun ReplyQuote(replyPreview: Message?) {
     val colors = LocalRelayColors.current
     Row(
         modifier = Modifier
@@ -181,15 +213,42 @@ private fun ReplyQuote(outgoing: Boolean) {
         Box(
             Modifier
                 .width(2.5.dp)
-                .height(22.dp)
+                .height(if (replyPreview != null) 28.dp else 22.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(colors.accent),
         )
-        Text(
-            text = "Ответ на сообщение",
-            color = colors.accent,
-            style = MaterialTheme.typography.labelSmall,
-        )
+        if (replyPreview != null) {
+            Column {
+                Text(
+                    text = replyPreview.senderName,
+                    color = colors.accent,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = replyPreview.text.ifBlank {
+                        when (replyPreview.kind) {
+                            MessageKind.VOICE -> "🎤 Голосовое сообщение"
+                            MessageKind.IMAGE -> "🖼 Фотография"
+                            MessageKind.FILE -> "📎 Файл"
+                            else -> "Сообщение"
+                        }
+                    },
+                    color = colors.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Text(
+                text = "Ответ на сообщение",
+                color = colors.accent,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
     }
 }
 

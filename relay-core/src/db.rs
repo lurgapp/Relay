@@ -6,8 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{
-    now_ms, ChatKind, ChatSummary, Contact, MediaInfo, MediaManifest, MediaType, Message,
-    MessageKind, MessageStatus, BROADCAST_CHAT_ID,
+    now_ms, ChatKind, ChatSummary, Contact, GroupInfo, MediaInfo, MediaManifest, MediaType,
+    Message, MessageKind, MessageStatus, BROADCAST_CHAT_ID,
 };
 
 pub const RELAY_POOL_QUOTA_BYTES: u64 = 150 * 1024 * 1024;
@@ -113,6 +113,7 @@ impl Database {
                 ttl INTEGER NOT NULL DEFAULT 7,
                 sender_key BLOB,
                 sender_key_epoch INTEGER NOT NULL DEFAULT 0,
+                creator_id TEXT,
                 created_at_ms INTEGER NOT NULL,
                 last_message_at_ms INTEGER NOT NULL DEFAULT 0,
                 last_message_preview TEXT NOT NULL DEFAULT '',
@@ -125,6 +126,7 @@ impl Database {
                 nickname TEXT NOT NULL,
                 ed_public BLOB NOT NULL,
                 x_public BLOB NOT NULL,
+                last_seen_ms INTEGER,
                 PRIMARY KEY (chat_id, user_id),
                 FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
             );
@@ -217,6 +219,27 @@ impl Database {
              VALUES (?1, 'broadcast', 'Локальный эфир (Рядом)', 2, ?2, 0, '', 0)",
             params![BROADCAST_CHAT_ID, now_ms()],
         )?;
+        let has_last_seen: bool = {
+            let mut stmt = conn.prepare("PRAGMA table_info(chat_members)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let found = cols.filter_map(|r| r.ok()).any(|c| c == "last_seen_ms");
+            found
+        };
+        if !has_last_seen {
+            conn.execute(
+                "ALTER TABLE chat_members ADD COLUMN last_seen_ms INTEGER",
+                [],
+            )?;
+        }
+        let has_creator_id: bool = {
+            let mut stmt = conn.prepare("PRAGMA table_info(chats)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let found = cols.filter_map(|r| r.ok()).any(|c| c == "creator_id");
+            found
+        };
+        if !has_creator_id {
+            conn.execute("ALTER TABLE chats ADD COLUMN creator_id TEXT", [])?;
+        }
         Ok(())
     }
 
@@ -405,9 +428,141 @@ impl Database {
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO chats (id, kind, title, ttl, sender_key, sender_key_epoch, created_at_ms)
-             VALUES (?1, 'group', ?2, 7, ?3, ?4, ?5)
+             VALUES (?1, 'group', ?2, 5, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET title=?2, sender_key=?3, sender_key_epoch=?4",
             params![chat_id, title, key.to_vec(), epoch as i64, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn ensure_qr_group_chat(
+        &self,
+        group_id: &str,
+        name: &str,
+        group_key: &[u8; 32],
+        creator_id: Option<&str>,
+        created_at: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO chats (id, kind, title, ttl, sender_key, sender_key_epoch, creator_id, created_at_ms)
+             VALUES (?1, 'group', ?2, 5, ?3, 1, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                title=?2,
+                creator_id=COALESCE(chats.creator_id, excluded.creator_id)",
+            params![group_id, name, group_key.to_vec(), creator_id, created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn group_creator(&self, group_id: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock();
+        let creator: Option<Option<String>> = conn
+            .query_row(
+                "SELECT creator_id FROM chats WHERE id=?1 AND kind='group'",
+                params![group_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(creator.flatten())
+    }
+
+    pub fn remove_group_member(&self, chat_id: &str, user_id: &str) -> Result<u32> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "DELETE FROM chat_members WHERE chat_id=?1 AND user_id=?2",
+            params![chat_id, user_id],
+        )?;
+        let remaining: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM chat_members WHERE chat_id=?1",
+            params![chat_id],
+            |row| row.get(0),
+        )?;
+        Ok(remaining.max(0) as u32)
+    }
+
+    pub fn delete_chat_local(&self, chat_id: &str) -> Result<Vec<String>> {
+        let conn = self.conn.lock();
+        let mut paths = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT file_path FROM media WHERE chat_id=?1 AND file_path IS NOT NULL",
+            )?;
+            let rows = stmt.query_map(params![chat_id], |row| row.get::<_, String>(0))?;
+            for p in rows.filter_map(|r| r.ok()) {
+                paths.push(p);
+            }
+        }
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM outbox WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?1)",
+            params![chat_id],
+        )?;
+        tx.execute("DELETE FROM media WHERE chat_id=?1", params![chat_id])?;
+        tx.execute("DELETE FROM chats WHERE id=?1", params![chat_id])?;
+        tx.commit()?;
+        Ok(paths)
+    }
+
+    pub fn get_group(&self, group_id: &str) -> Result<Option<GroupInfo>> {
+        let conn = self.conn.lock();
+        let row = conn
+            .query_row(
+                "SELECT id, title, sender_key, created_at_ms FROM chats WHERE id=?1 AND kind='group'",
+                params![group_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<Vec<u8>>>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        match row {
+            Some((id, name, Some(key), created_at)) if key.len() == 32 => Ok(Some(GroupInfo {
+                group_id: id,
+                name,
+                group_key: key,
+                created_at,
+            })),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn list_group_ids(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT id FROM chats WHERE kind='group'")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn upsert_group_member_seen(
+        &self,
+        chat_id: &str,
+        user_id: &str,
+        nickname: &str,
+        ed_public: &[u8; 32],
+        x_public: &[u8; 32],
+        last_seen_ms: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO chat_members (chat_id, user_id, nickname, ed_public, x_public, last_seen_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                nickname = excluded.nickname,
+                ed_public = excluded.ed_public,
+                last_seen_ms = MAX(COALESCE(chat_members.last_seen_ms, 0), excluded.last_seen_ms)",
+            params![
+                chat_id,
+                user_id,
+                nickname,
+                ed_public.to_vec(),
+                x_public.to_vec(),
+                last_seen_ms,
+            ],
         )?;
         Ok(())
     }
@@ -562,29 +717,42 @@ impl Database {
 
     pub fn list_chats(&self, my_user_id: &str) -> Result<Vec<ChatSummary>> {
         let conn = self.conn.lock();
+        let nearby_cutoff = now_ms().saturating_sub(5 * 60 * 1000);
         let mut stmt = conn.prepare(
             "SELECT c.id,c.title,c.kind,c.last_message_preview,c.last_message_at_ms,c.unread,c.ttl,
-                    (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id)
+                    (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id),
+                    (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id AND m.user_id!=?1 AND COALESCE(m.last_seen_ms,0)>=?2),
+                    c.creator_id
              FROM chats c
              ORDER BY (c.kind='broadcast') DESC,
                       COALESCE((SELECT MAX(m.rowid) FROM messages m WHERE m.chat_id=c.id), 0) DESC,
                       c.last_message_at_ms DESC, c.title COLLATE NOCASE",
         )?;
         let mut chats = Vec::new();
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map(params![my_user_id, nearby_cutoff], |row| {
             let kind: String = row.get(2)?;
             let mut member_count: u32 = row.get(7)?;
+            let nearby_member_count: u32 = if kind == "group" { row.get(8)? } else { 0 };
+            let creator_id: Option<String> = row.get(9)?;
+            let parsed_kind = parse_chat_kind(&kind);
+            let can_delete = match parsed_kind {
+                ChatKind::Direct => true,
+                ChatKind::Group => !my_user_id.is_empty() && creator_id.as_deref() == Some(my_user_id),
+                ChatKind::Broadcast => false,
+            };
             if kind == "direct" {
                 member_count = 2;
             }
             Ok(ChatSummary {
                 id: row.get(0)?,
                 title: row.get(1)?,
-                kind: parse_chat_kind(&kind),
+                kind: parsed_kind,
                 last_message_preview: row.get(3)?,
                 last_message_at_ms: row.get(4)?,
                 unread_count: row.get::<_, i64>(5)?.max(0) as u32,
                 member_count: member_count.max(1),
+                nearby_member_count,
+                can_delete,
                 ttl: row.get::<_, i64>(6)?.clamp(0, 255) as u8,
             })
         })?;

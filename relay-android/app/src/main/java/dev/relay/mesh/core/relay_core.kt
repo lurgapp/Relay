@@ -768,6 +768,14 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -789,7 +797,11 @@ fun uniffi_relay_core_checksum_method_relayengine_clear_relay_pool(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_create_group(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_delete_chat(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_drain_events(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_export_group_qr(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_fingerprint(
 ): Short
@@ -800,6 +812,10 @@ fun uniffi_relay_core_checksum_method_relayengine_get_messages(
 fun uniffi_relay_core_checksum_method_relayengine_get_stats(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_init_identity(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_join_group_from_qr(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_leave_group(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_list_chats(
 ): Short
@@ -894,9 +910,13 @@ fun uniffi_relay_core_fn_method_relayengine_add_contact_from_qr(`ptr`: Pointer,`
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_clear_relay_pool(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
-fun uniffi_relay_core_fn_method_relayengine_create_group(`ptr`: Pointer,`title`: RustBuffer.ByValue,`memberIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_relay_core_fn_method_relayengine_create_group(`ptr`: Pointer,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_delete_chat(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`forEveryone`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_drain_events(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_export_group_qr(`ptr`: Pointer,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_fingerprint(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -908,6 +928,10 @@ fun uniffi_relay_core_fn_method_relayengine_get_stats(`ptr`: Pointer,uniffi_out_
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_init_identity(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_join_group_from_qr(`ptr`: Pointer,`qrPayload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_leave_group(`ptr`: Pointer,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_list_chats(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_list_contacts(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1072,10 +1096,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_clear_relay_pool() != 14983.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_relay_core_checksum_method_relayengine_create_group() != 59960.toShort()) {
+    if (lib.uniffi_relay_core_checksum_method_relayengine_create_group() != 3091.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_delete_chat() != 8057.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_drain_events() != 40655.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_export_group_qr() != 17525.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_fingerprint() != 22960.toShort()) {
@@ -1091,6 +1121,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_init_identity() != 9373.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_join_group_from_qr() != 5247.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_leave_group() != 51950.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_list_chats() != 60159.toShort()) {
@@ -1610,9 +1646,17 @@ public interface RelayEngineInterface {
     
     fun `clearRelayPool`()
     
-    fun `createGroup`(`title`: kotlin.String, `memberIds`: List<kotlin.String>): ChatSummary
+    fun `createGroup`(`name`: kotlin.String): GroupInfo
+    
+    /**
+     * Delete a direct chat (for self only, or for both participants) or a group
+     * (allowed exclusively for the group creator).
+     */
+    fun `deleteChat`(`chatId`: kotlin.String, `forEveryone`: kotlin.Boolean)
     
     fun `drainEvents`(): EngineEvents
+    
+    fun `exportGroupQr`(`groupId`: kotlin.String): kotlin.String
     
     fun `fingerprint`(): kotlin.String
     
@@ -1627,6 +1671,14 @@ public interface RelayEngineInterface {
      * deleting an identity would break every existing conversation.
      */
     fun `initIdentity`(`nickname`: kotlin.String): IdentityInfo
+    
+    fun `joinGroupFromQr`(`qrPayload`: kotlin.String): GroupInfo
+    
+    /**
+     * Leave a group as any participant (creator or member). Notifies peers via
+     * an encrypted `MemberLeft` message and deletes the group locally.
+     */
+    fun `leaveGroup`(`groupId`: kotlin.String)
     
     fun `listChats`(): List<ChatSummary>
     
@@ -1804,16 +1856,32 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
-    @Throws(RelayException::class)override fun `createGroup`(`title`: kotlin.String, `memberIds`: List<kotlin.String>): ChatSummary {
-            return FfiConverterTypeChatSummary.lift(
+    @Throws(RelayException::class)override fun `createGroup`(`name`: kotlin.String): GroupInfo {
+            return FfiConverterTypeGroupInfo.lift(
     callWithPointer {
     uniffiRustCallWithError(RelayException) { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_create_group(
-        it, FfiConverterString.lower(`title`),FfiConverterSequenceString.lower(`memberIds`),_status)
+        it, FfiConverterString.lower(`name`),_status)
 }
     }
     )
     }
+    
+
+    
+    /**
+     * Delete a direct chat (for self only, or for both participants) or a group
+     * (allowed exclusively for the group creator).
+     */
+    @Throws(RelayException::class)override fun `deleteChat`(`chatId`: kotlin.String, `forEveryone`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_delete_chat(
+        it, FfiConverterString.lower(`chatId`),FfiConverterBoolean.lower(`forEveryone`),_status)
+}
+    }
+    
     
 
     override fun `drainEvents`(): EngineEvents {
@@ -1822,6 +1890,19 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_drain_events(
         it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(RelayException::class)override fun `exportGroupQr`(`groupId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_export_group_qr(
+        it, FfiConverterString.lower(`groupId`),_status)
 }
     }
     )
@@ -1895,6 +1976,35 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     }
     )
     }
+    
+
+    
+    @Throws(RelayException::class)override fun `joinGroupFromQr`(`qrPayload`: kotlin.String): GroupInfo {
+            return FfiConverterTypeGroupInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_join_group_from_qr(
+        it, FfiConverterString.lower(`qrPayload`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Leave a group as any participant (creator or member). Notifies peers via
+     * an encrypted `MemberLeft` message and deletes the group locally.
+     */
+    @Throws(RelayException::class)override fun `leaveGroup`(`groupId`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_leave_group(
+        it, FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    
     
 
     
@@ -2160,6 +2270,8 @@ data class ChatSummary (
     val `lastMessageAtMs`: kotlin.Long, 
     val `unreadCount`: kotlin.UInt, 
     val `memberCount`: kotlin.UInt, 
+    val `nearbyMemberCount`: kotlin.UInt, 
+    val `canDelete`: kotlin.Boolean, 
     val `ttl`: kotlin.UByte
 ) {
     
@@ -2179,6 +2291,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterLong.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterUByte.read(buf),
         )
     }
@@ -2191,6 +2305,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterLong.allocationSize(value.`lastMessageAtMs`) +
             FfiConverterUInt.allocationSize(value.`unreadCount`) +
             FfiConverterUInt.allocationSize(value.`memberCount`) +
+            FfiConverterUInt.allocationSize(value.`nearbyMemberCount`) +
+            FfiConverterBoolean.allocationSize(value.`canDelete`) +
             FfiConverterUByte.allocationSize(value.`ttl`)
     )
 
@@ -2202,6 +2318,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterLong.write(value.`lastMessageAtMs`, buf)
             FfiConverterUInt.write(value.`unreadCount`, buf)
             FfiConverterUInt.write(value.`memberCount`, buf)
+            FfiConverterUInt.write(value.`nearbyMemberCount`, buf)
+            FfiConverterBoolean.write(value.`canDelete`, buf)
             FfiConverterUByte.write(value.`ttl`, buf)
     }
 }
@@ -2313,6 +2431,7 @@ data class EngineEvents (
     val `receipts`: List<DeliveryReceipt>, 
     val `mediaProgress`: List<MediaProgress>, 
     val `peers`: List<PeerObservation>, 
+    val `deletedChatIds`: List<kotlin.String>, 
     val `warnings`: List<kotlin.String>
 ) {
     
@@ -2330,6 +2449,7 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceTypeMediaProgress.read(buf),
             FfiConverterSequenceTypePeerObservation.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -2338,6 +2458,7 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceTypeDeliveryReceipt.allocationSize(value.`receipts`) +
             FfiConverterSequenceTypeMediaProgress.allocationSize(value.`mediaProgress`) +
             FfiConverterSequenceTypePeerObservation.allocationSize(value.`peers`) +
+            FfiConverterSequenceString.allocationSize(value.`deletedChatIds`) +
             FfiConverterSequenceString.allocationSize(value.`warnings`)
     )
 
@@ -2346,7 +2467,48 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceTypeDeliveryReceipt.write(value.`receipts`, buf)
             FfiConverterSequenceTypeMediaProgress.write(value.`mediaProgress`, buf)
             FfiConverterSequenceTypePeerObservation.write(value.`peers`, buf)
+            FfiConverterSequenceString.write(value.`deletedChatIds`, buf)
             FfiConverterSequenceString.write(value.`warnings`, buf)
+    }
+}
+
+
+
+data class GroupInfo (
+    val `groupId`: kotlin.String, 
+    val `name`: kotlin.String, 
+    val `groupKey`: kotlin.ByteArray, 
+    val `createdAt`: kotlin.Long
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupInfo: FfiConverterRustBuffer<GroupInfo> {
+    override fun read(buf: ByteBuffer): GroupInfo {
+        return GroupInfo(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupInfo) = (
+            FfiConverterString.allocationSize(value.`groupId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterByteArray.allocationSize(value.`groupKey`) +
+            FfiConverterLong.allocationSize(value.`createdAt`)
+    )
+
+    override fun write(value: GroupInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`groupId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterByteArray.write(value.`groupKey`, buf)
+            FfiConverterLong.write(value.`createdAt`, buf)
     }
 }
 
