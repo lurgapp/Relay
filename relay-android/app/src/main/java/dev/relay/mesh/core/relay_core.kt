@@ -2567,6 +2567,50 @@ public object FfiConverterTypeRelayEngine: FfiConverter<RelayEngine, Pointer> {
 
 
 
+data class BackupMetadata (
+    val `formatVersion`: kotlin.UByte, 
+    val `mCost`: kotlin.UInt, 
+    val `tCost`: kotlin.UInt, 
+    val `pCost`: kotlin.UInt, 
+    val `fileSizeBytes`: kotlin.ULong
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBackupMetadata: FfiConverterRustBuffer<BackupMetadata> {
+    override fun read(buf: ByteBuffer): BackupMetadata {
+        return BackupMetadata(
+            FfiConverterUByte.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BackupMetadata) = (
+            FfiConverterUByte.allocationSize(value.`formatVersion`) +
+            FfiConverterUInt.allocationSize(value.`mCost`) +
+            FfiConverterUInt.allocationSize(value.`tCost`) +
+            FfiConverterUInt.allocationSize(value.`pCost`) +
+            FfiConverterULong.allocationSize(value.`fileSizeBytes`)
+    )
+
+    override fun write(value: BackupMetadata, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`formatVersion`, buf)
+            FfiConverterUInt.write(value.`mCost`, buf)
+            FfiConverterUInt.write(value.`tCost`, buf)
+            FfiConverterUInt.write(value.`pCost`, buf)
+            FfiConverterULong.write(value.`fileSizeBytes`, buf)
+    }
+}
+
+
+
 data class ChatMigration (
     val `oldChatId`: kotlin.String, 
     val `newChatId`: kotlin.String
@@ -2609,7 +2653,8 @@ data class ChatSummary (
     val `memberCount`: kotlin.UInt, 
     val `nearbyMemberCount`: kotlin.UInt, 
     val `canDelete`: kotlin.Boolean, 
-    val `ttl`: kotlin.UByte
+    val `ttl`: kotlin.UByte, 
+    val `autoDeleteSec`: kotlin.UInt?
 ) {
     
     companion object
@@ -2631,6 +2676,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterUInt.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterUByte.read(buf),
+            FfiConverterOptionalUInt.read(buf),
         )
     }
 
@@ -2644,7 +2690,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterUInt.allocationSize(value.`memberCount`) +
             FfiConverterUInt.allocationSize(value.`nearbyMemberCount`) +
             FfiConverterBoolean.allocationSize(value.`canDelete`) +
-            FfiConverterUByte.allocationSize(value.`ttl`)
+            FfiConverterUByte.allocationSize(value.`ttl`) +
+            FfiConverterOptionalUInt.allocationSize(value.`autoDeleteSec`)
     )
 
     override fun write(value: ChatSummary, buf: ByteBuffer) {
@@ -2658,6 +2705,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterUInt.write(value.`nearbyMemberCount`, buf)
             FfiConverterBoolean.write(value.`canDelete`, buf)
             FfiConverterUByte.write(value.`ttl`, buf)
+            FfiConverterOptionalUInt.write(value.`autoDeleteSec`, buf)
     }
 }
 
@@ -2786,6 +2834,7 @@ data class EngineEvents (
     val `peers`: List<PeerObservation>, 
     val `deletedChatIds`: List<kotlin.String>, 
     val `migratedChats`: List<ChatMigration>, 
+    val `revokedMessageIds`: List<kotlin.String>, 
     val `warnings`: List<kotlin.String>
 ) {
     
@@ -2805,6 +2854,7 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceTypeChatMigration.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -2815,6 +2865,7 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceTypePeerObservation.allocationSize(value.`peers`) +
             FfiConverterSequenceString.allocationSize(value.`deletedChatIds`) +
             FfiConverterSequenceTypeChatMigration.allocationSize(value.`migratedChats`) +
+            FfiConverterSequenceString.allocationSize(value.`revokedMessageIds`) +
             FfiConverterSequenceString.allocationSize(value.`warnings`)
     )
 
@@ -2825,6 +2876,7 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceTypePeerObservation.write(value.`peers`, buf)
             FfiConverterSequenceString.write(value.`deletedChatIds`, buf)
             FfiConverterSequenceTypeChatMigration.write(value.`migratedChats`, buf)
+            FfiConverterSequenceString.write(value.`revokedMessageIds`, buf)
             FfiConverterSequenceString.write(value.`warnings`, buf)
     }
 }
@@ -3064,7 +3116,9 @@ data class Message (
     val `isOutgoing`: kotlin.Boolean, 
     val `timestampMs`: kotlin.Long, 
     val `deliveredAtMs`: kotlin.Long?, 
-    val `packetId`: kotlin.String?
+    val `packetId`: kotlin.String?, 
+    val `ttlAfterReadSec`: kotlin.UInt?, 
+    val `deleteAtMs`: kotlin.Long?
 ) {
     
     companion object
@@ -3089,6 +3143,8 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterLong.read(buf),
             FfiConverterOptionalLong.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalLong.read(buf),
         )
     }
 
@@ -3105,7 +3161,9 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterBoolean.allocationSize(value.`isOutgoing`) +
             FfiConverterLong.allocationSize(value.`timestampMs`) +
             FfiConverterOptionalLong.allocationSize(value.`deliveredAtMs`) +
-            FfiConverterOptionalString.allocationSize(value.`packetId`)
+            FfiConverterOptionalString.allocationSize(value.`packetId`) +
+            FfiConverterOptionalUInt.allocationSize(value.`ttlAfterReadSec`) +
+            FfiConverterOptionalLong.allocationSize(value.`deleteAtMs`)
     )
 
     override fun write(value: Message, buf: ByteBuffer) {
@@ -3122,6 +3180,8 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterLong.write(value.`timestampMs`, buf)
             FfiConverterOptionalLong.write(value.`deliveredAtMs`, buf)
             FfiConverterOptionalString.write(value.`packetId`, buf)
+            FfiConverterOptionalUInt.write(value.`ttlAfterReadSec`, buf)
+            FfiConverterOptionalLong.write(value.`deleteAtMs`, buf)
     }
 }
 

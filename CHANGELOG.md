@@ -2,6 +2,16 @@
 
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — [SemVer](https://semver.org/lang/ru/).
 
+## [1.5.1] — 2026-12-05
+
+Масштабная модульная реструктуризация кодовой базы `relay-core` (Rust) и `relay-android` (Kotlin) с сохранением публичного API и исправлением миграции SQLite при обновлении с предыдущих версий.
+
+### Исправлено и улучшено
+
+- **Исправление миграции SQLite при обновлении (`relay-core/src/db/schema.rs`):** устранено падение при запуске поверх существующей базы без колонки `delete_at_ms` — индекс `idx_messages_delete_at` теперь создаётся строго после `ensure_column`.
+- **Модульная архитектура Rust-ядра (`relay-core`):** крупные монолитные файлы (`db.rs`, `engine.rs`, `models.rs`, `identity.rs`) разбиты на компактные модули по зонам ответственности (`db/`, `engine/`, `models/`, `identity/`) с полным сохранением публичного API и ABI UniFFI.
+- **Модульная архитектура Android-приложения (`relay-android`):** `BleTransport` разделён на независимые контроллеры (`BlePeerRegistry`, `BleDiscoveryController`, `BleGattClientManager`, `BleGattServerManager`), а экраны `ChatScreen`, `ChatsScreen`, `SettingsScreen`, `AddContactScreen` и `VoicePlayer` разбиты на логические компоненты.
+
 ## [1.5.0] — 2026-12-05
 
 Масштабный криптографический харденинг на стыке `relay-core` (Rust) и `relay-android` (Kotlin): аппаратный Android Keystore / StrongBox, `zeroize` для RAM, ротация ключей с cross-signing и экстренным отзывом, Hash Ratchet в группах, выравнивание пакетов и джиттер, адаптивный PoW и K-disjoint ретрансляция с репутацией узлов.

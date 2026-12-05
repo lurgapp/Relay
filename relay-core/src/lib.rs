@@ -1,3 +1,4 @@
+mod backup;
 mod crypto;
 mod db;
 mod engine;

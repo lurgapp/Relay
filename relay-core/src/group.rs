@@ -185,8 +185,8 @@ pub fn parse_group_qr(payload: &str) -> Result<ParsedGroupQr> {
 
 pub fn decode_group_id_hex(group_id: &str) -> Result<[u8; 16]> {
     let clean = group_id.trim();
-    let bytes = hex::decode(clean)
-        .map_err(|_| RelayError::invalid("group_id must be valid hex"))?;
+    let bytes =
+        hex::decode(clean).map_err(|_| RelayError::invalid("group_id must be valid hex"))?;
     bytes
         .try_into()
         .map_err(|_| RelayError::invalid("group_id must be 16 bytes (32 hex chars)"))
@@ -234,6 +234,9 @@ mod tests {
     fn group_qr_rejects_invalid_payloads() {
         assert!(parse_group_qr("relay://id/v1/abc").is_err());
         assert!(parse_group_qr("relay://group?id=1234&key=AAAA&name=Test").is_err());
-        assert!(parse_group_qr("relay://group?id=0123456789abcdef0123456789abcdef&key=short&name=Test").is_err());
+        assert!(parse_group_qr(
+            "relay://group?id=0123456789abcdef0123456789abcdef&key=short&name=Test"
+        )
+        .is_err());
     }
 }

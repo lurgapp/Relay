@@ -78,7 +78,8 @@ pub fn open_with_kek(kek: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Result<Zeroiz
 }
 
 pub fn is_sealed_blob(bytes: &[u8]) -> bool {
-    bytes.len() >= SEALED_KEY_MAGIC.len() + 12 + 16 && &bytes[..SEALED_KEY_MAGIC.len()] == SEALED_KEY_MAGIC
+    bytes.len() >= SEALED_KEY_MAGIC.len() + 12 + 16
+        && &bytes[..SEALED_KEY_MAGIC.len()] == SEALED_KEY_MAGIC
 }
 
 /// Select the smallest bucket >= needed size (e.g. 256, 1024, 4096, ...).
@@ -180,7 +181,10 @@ pub fn derive_bootstrap_key(local_x: &StaticSecret, peer_x: &PublicKey) -> Zeroi
 }
 
 /// Derive a one-time ECDH AEAD key for per-member key wrapping.
-pub fn derive_ecdh_wrap_key(shared: &x25519_dalek::SharedSecret, domain: &[u8]) -> Zeroizing<[u8; 32]> {
+pub fn derive_ecdh_wrap_key(
+    shared: &x25519_dalek::SharedSecret,
+    domain: &[u8],
+) -> Zeroizing<[u8; 32]> {
     let digest = blake3::keyed_hash(shared.as_bytes(), domain);
     let mut key = Zeroizing::new([0u8; 32]);
     key.copy_from_slice(digest.as_bytes());
@@ -336,7 +340,9 @@ mod tests {
 
     #[test]
     fn iso7816_4_padding_aligns_to_buckets() {
-        for len in [0usize, 1, 15, 239, 240, 241, 1007, 1008, 1009, 4079, 4080, 4081] {
+        for len in [
+            0usize, 1, 15, 239, 240, 241, 1007, 1008, 1009, 4079, 4080, 4081,
+        ] {
             let plain = vec![0x42u8; len];
             let padded = pad_iso7816_4(&plain, 16).unwrap();
             let wire = padded.len() + 16;
