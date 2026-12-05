@@ -12,8 +12,8 @@ impl Database {
         conn.execute(
             "INSERT INTO contacts
                 (id, nickname, user_id, ed_public, x_public, revocation_public, direct_chat_id,
-                 verified, key_changed_warning, revoked, rotation_seq, added_at_ms, last_seen_ms)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                 verified, key_changed_warning, revoked, rotation_seq, added_at_ms, last_seen_ms, capabilities)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
              ON CONFLICT(id) DO UPDATE SET
                 nickname=excluded.nickname,
                 ed_public=excluded.ed_public,
@@ -23,7 +23,8 @@ impl Database {
                 key_changed_warning=excluded.key_changed_warning,
                 revoked=excluded.revoked,
                 rotation_seq=MAX(contacts.rotation_seq, excluded.rotation_seq),
-                last_seen_ms=COALESCE(excluded.last_seen_ms, contacts.last_seen_ms)",
+                last_seen_ms=COALESCE(excluded.last_seen_ms, contacts.last_seen_ms),
+                capabilities=CASE WHEN excluded.capabilities != 0 THEN excluded.capabilities ELSE contacts.capabilities END",
             params![
                 contact.id,
                 contact.nickname,
@@ -38,6 +39,7 @@ impl Database {
                 contact.rotation_seq as i64,
                 contact.added_at_ms,
                 contact.last_seen_ms,
+                contact.capabilities as i64,
             ],
         )?;
         conn.execute(
@@ -57,7 +59,7 @@ impl Database {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT id,nickname,user_id,ed_public,x_public,revocation_public,direct_chat_id,
-                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms
+                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms,capabilities
              FROM contacts WHERE direct_chat_id=?1 LIMIT 1",
         )?;
         Ok(stmt
@@ -69,7 +71,7 @@ impl Database {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT id,nickname,user_id,ed_public,x_public,revocation_public,direct_chat_id,
-                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms
+                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms,capabilities
              FROM contacts WHERE user_id=?1 OR id=?1 LIMIT 1",
         )?;
         let result = stmt
@@ -85,7 +87,7 @@ impl Database {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT id,nickname,user_id,ed_public,x_public,revocation_public,direct_chat_id,
-                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms
+                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms,capabilities
              FROM contacts WHERE revocation_public=?1 LIMIT 1",
         )?;
         let result = stmt
@@ -98,7 +100,7 @@ impl Database {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT id,nickname,user_id,ed_public,x_public,revocation_public,direct_chat_id,
-                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms
+                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms,capabilities
              FROM contacts ORDER BY nickname COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], contact_from_row)?;
@@ -371,6 +373,15 @@ impl Database {
         conn.execute(
             "UPDATE contacts SET last_seen_ms=?2 WHERE user_id=?1 OR id=?1",
             params![user_id, timestamp_ms],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_contact_capabilities(&self, user_id: &str, capabilities: u32) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE contacts SET capabilities=?2 WHERE user_id=?1 OR id=?1",
+            params![user_id, capabilities as i64],
         )?;
         Ok(())
     }

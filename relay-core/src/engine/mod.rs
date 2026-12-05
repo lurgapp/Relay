@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
@@ -12,7 +12,7 @@ use crate::crypto::{POW_BASE_DIFFICULTY_BITS, POW_DIFFICULTY_BITS};
 use crate::db::{Database, StoredPacket};
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;
-use crate::models::{now_ms, EngineEvents};
+use crate::models::{now_ms, EngineEvents, LOCAL_CAPABILITIES};
 
 mod backup_ops;
 mod chats_ops;
@@ -128,6 +128,7 @@ pub struct RelayEngine {
     event_queue: Mutex<EngineEvents>,
     pow_difficulty: AtomicU32,
     transit_pow_difficulty: AtomicU32,
+    local_capabilities: AtomicU32,
     relay_enabled: AtomicBool,
     ack_enabled: AtomicBool,
     broadcast_visible: AtomicBool,
@@ -225,6 +226,7 @@ impl RelayEngine {
             event_queue: Mutex::new(EngineEvents::default()),
             pow_difficulty: AtomicU32::new(POW_DIFFICULTY_BITS),
             transit_pow_difficulty: AtomicU32::new(POW_BASE_DIFFICULTY_BITS),
+            local_capabilities: AtomicU32::new(LOCAL_CAPABILITIES),
             relay_enabled: AtomicBool::new(true),
             ack_enabled: AtomicBool::new(true),
             broadcast_visible: AtomicBool::new(true),
@@ -269,6 +271,15 @@ impl RelayEngine {
             .read()
             .clone()
             .ok_or(RelayError::IdentityMissing)
+    }
+
+    pub(super) fn local_capabilities(&self) -> u32 {
+        self.local_capabilities.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_local_capabilities_for_test(&self, caps: u32) {
+        self.local_capabilities.store(caps, Ordering::Relaxed);
     }
 }
 

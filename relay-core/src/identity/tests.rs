@@ -15,6 +15,37 @@ fn qr_roundtrip_and_tamper() {
     let last = tampered.pop().unwrap();
     tampered.push(if last == 'A' { 'B' } else { 'A' });
     assert!(parse_qr_payload(&tampered).is_err());
+
+    // Legacy v1 base64url(JSON) QR format remains supported.
+    let mut legacy_env = serde_json::json!({
+        "v": 1,
+        "nickname": "LegacyUser",
+        "ed25519_public_key": hex::encode(identity.ed25519_public()),
+        "x25519_public_key": hex::encode(identity.x25519_public()),
+        "created_at_ms": identity.created_at_ms,
+        "signature": ""
+    });
+    let signed_v1 = format!(
+        "relay-identity-v1|LegacyUser|{}|{}|{}",
+        hex::encode(identity.ed25519_public()),
+        hex::encode(identity.x25519_public()),
+        identity.created_at_ms
+    );
+    legacy_env["signature"] =
+        serde_json::Value::String(hex::encode(identity.sign_bytes(signed_v1.as_bytes()).unwrap()));
+    let legacy_qr = format!(
+        "{QR_PREFIX}{}",
+        base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            serde_json::to_vec(&legacy_env).unwrap()
+        )
+    );
+    let parsed_legacy = parse_qr_payload(&legacy_qr).unwrap();
+    assert_eq!(parsed_legacy.nickname, "LegacyUser");
+    assert_eq!(
+        parsed_legacy.capabilities,
+        crate::models::LEGACY_V1_CAPABILITIES
+    );
 }
 
 #[test]

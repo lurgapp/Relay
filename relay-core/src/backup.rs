@@ -68,6 +68,8 @@ pub struct BackupContact {
     pub rotation_seq: u64,
     pub added_at_ms: i64,
     pub last_seen_ms: Option<i64>,
+    #[serde(default)]
+    pub capabilities: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ZeroizeOnDrop)]
@@ -95,6 +97,9 @@ pub struct BackupChat {
     pub unread: u32,
     #[zeroize(skip)]
     pub auto_delete_sec: Option<u32>,
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub capabilities: u32,
     #[zeroize(skip)]
     pub members: Vec<MemberDescriptor>,
 }
@@ -321,7 +326,7 @@ pub fn write_encrypted_backup(
     header[41..45].copy_from_slice(&t_cost.to_le_bytes());
     header[45..49].copy_from_slice(&p_cost.to_le_bytes());
 
-    let serialized = Zeroizing::new(bincode::serialize(payload)?);
+    let serialized = Zeroizing::new(crate::codec::backup_codec::encode_backup_payload(payload));
     let compressed = Zeroizing::new(
         zstd::bulk::compress(&serialized, 3)
             .map_err(|e| RelayError::storage(format!("zstd compression failed: {e}")))?,
@@ -413,7 +418,7 @@ pub fn read_encrypted_backup(
     buf.zeroize();
     drop(compressed);
 
-    let payload: BackupPayload = bincode::deserialize(&decompressed)
+    let payload: BackupPayload = crate::codec::backup_codec::decode_backup_payload(&decompressed)
         .map_err(|_| RelayError::protocol("malformed backup payload"))?;
     drop(decompressed);
 

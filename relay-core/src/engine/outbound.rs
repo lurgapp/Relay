@@ -9,9 +9,10 @@ use crate::db::{RelayPacketMeta, StoredPacket};
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{
-    new_packet_id, now_ms, Contact, CryptoMode, DeliveryReceipt, Envelope, EnvelopeBody,
-    KeyRevocationCert, MeshPacket, MessageStatus, PacketHeader, WireKind, BROADCAST_CHAT_ID,
-    BROADCAST_TAG, OUTBOX_PRIORITY_CHUNK, PROTOCOL_VERSION,
+    new_packet_id, now_ms, Contact, CryptoMode, DecodedWirePacket, DeliveryReceipt, Envelope,
+    EnvelopeBody, FutureTransitPacket, KeyRevocationCert, MeshPacket, MessageStatus, PacketHeader,
+    WireKind, BROADCAST_CHAT_ID, BROADCAST_TAG, CURRENT_WIRE_VERSION, OUTBOX_PRIORITY_CHUNK,
+    PROTOCOL_VERSION,
 };
 
 use super::{
@@ -85,6 +86,31 @@ impl RelayEngine {
             sender_ed25519: &packet.header.sender_ed25519,
             routing_tag: &packet.header.recipient_tag,
             pow_bits,
+            link_peer_id,
+            quota_bytes: crate::db::RELAY_POOL_QUOTA_BYTES,
+            expires_at_ms: expires,
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn store_future_relay(
+        &self,
+        packet: &FutureTransitPacket,
+        ttl: u8,
+        link_peer_id: &str,
+    ) -> Result<()> {
+        if !self.relay_enabled.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let expires = packet.expires_at_ms.min(now_ms() + RELAY_RETENTION_MS);
+        self.db.store_relay_packet(RelayPacketMeta {
+            packet_id: &packet.packet_id,
+            bytes: &packet.raw_bytes,
+            kind: &packet.kind_label,
+            ttl,
+            sender_ed25519: &packet.sender_ed25519,
+            routing_tag: &packet.recipient_tag,
+            pow_bits: 0,
             link_peer_id,
             quota_bytes: crate::db::RELAY_POOL_QUOTA_BYTES,
             expires_at_ms: expires,
@@ -226,23 +252,31 @@ impl RelayEngine {
         let relay = self.db.next_relay_packets(now, 24)?;
         let mut pending = self.pending_frames.lock();
         for packet in relay {
-            let wire = match MeshPacket::decode(&packet.bytes) {
-                Ok(wire) => wire,
+            let (bytes, effective_ttl) = match MeshPacket::decode_wire(&packet.bytes) {
+                Ok(DecodedWirePacket::Current(wire)) => {
+                    if wire.ttl == 0 {
+                        self.db.mark_relay_attempted(&packet.packet_id, 0)?;
+                        continue;
+                    }
+                    (wire.encode()?, wire.ttl)
+                }
+                Ok(DecodedWirePacket::FutureTransit(_)) => {
+                    if packet.ttl == 0 {
+                        self.db.mark_relay_attempted(&packet.packet_id, 0)?;
+                        continue;
+                    }
+                    (packet.bytes.clone(), packet.ttl)
+                }
                 Err(_) => {
                     self.db.mark_relay_attempted(&packet.packet_id, 0)?;
                     continue;
                 }
             };
-            if wire.ttl == 0 {
-                self.db.mark_relay_attempted(&packet.packet_id, 0)?;
-                continue;
-            }
             let target_peers = self.select_spray_targets(&packet.packet_id, connected_peers, false);
             if !connected_peers.is_empty() && target_peers.is_empty() {
                 continue;
             }
-            let bytes = wire.encode()?;
-            self.db.mark_relay_attempted(&packet.packet_id, wire.ttl)?;
+            self.db.mark_relay_attempted(&packet.packet_id, effective_ttl)?;
             let jitter_delay_ms = crypto::random_jitter_ms(JITTER_MIN_MS, JITTER_MAX_MS);
             pending.push_back(PendingWirePacket {
                 stored: StoredPacket {
@@ -306,7 +340,7 @@ impl RelayEngine {
         let nonce = crypto::random_nonce();
         let expected_ciphertext_len = padded.len() + 16;
         let header = PacketHeader {
-            version: PROTOCOL_VERSION,
+            wire_version: CURRENT_WIRE_VERSION,
             kind,
             packet_id: new_packet_id(),
             sender_id: me.user_id(),
@@ -320,7 +354,7 @@ impl RelayEngine {
             nonce,
             payload_len: expected_ciphertext_len as u32,
         };
-        let aad = bincode::serialize(&header)?;
+        let aad = header.encode()?;
         let ciphertext = if use_noise {
             self.noise_encrypt(&recipient.user_id, &nonce, &padded)?
         } else {
@@ -363,7 +397,7 @@ impl RelayEngine {
         let padded = crypto::pad_iso7816_4(&plaintext, 0)?;
         let ephemeral = crypto::secure_random::<32>();
         let header = PacketHeader {
-            version: PROTOCOL_VERSION,
+            wire_version: CURRENT_WIRE_VERSION,
             kind: WireKind::Broadcast,
             packet_id: new_packet_id(),
             sender_id: me.user_id(),
@@ -402,7 +436,7 @@ impl RelayEngine {
         let plaintext = envelope.encode()?;
         let padded = crypto::pad_iso7816_4(&plaintext, 0)?;
         let header = PacketHeader {
-            version: PROTOCOL_VERSION,
+            wire_version: CURRENT_WIRE_VERSION,
             kind: WireKind::KeyRevocation,
             packet_id: new_packet_id(),
             sender_id: me.user_id(),

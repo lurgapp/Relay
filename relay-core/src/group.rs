@@ -2,17 +2,19 @@ use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use base64::Engine;
 
 use crate::error::{RelayError, Result};
-use crate::models::GroupInfo;
+use crate::models::{GroupInfo, LEGACY_V1_CAPABILITIES, LOCAL_CAPABILITIES};
 
 pub const GROUP_QR_PREFIX: &str = "relay://group?";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedGroupQr {
+    pub version: u32,
     pub group_id_bytes: [u8; 16],
     pub group_id: String,
     pub group_key: [u8; 32],
     pub name: String,
     pub creator_id: Option<String>,
+    pub capabilities: u32,
 }
 
 pub fn normalize_group_name(name: &str) -> Result<String> {
@@ -95,11 +97,17 @@ pub fn build_group_qr_with_creator(group: &GroupInfo, creator_id: Option<&str>) 
     let id_bytes = decode_group_id_hex(&group.group_id)?;
     let key_b64 = URL_SAFE_NO_PAD.encode(&group.group_key);
     let name_enc = percent_encode(&group.name);
+    let cap = if group.capabilities != 0 {
+        group.capabilities
+    } else {
+        LOCAL_CAPABILITIES
+    };
     let mut uri = format!(
-        "{GROUP_QR_PREFIX}id={}&key={}&name={}",
+        "{GROUP_QR_PREFIX}v=2&id={}&key={}&name={}&cap={}",
         hex::encode(id_bytes),
         key_b64,
-        name_enc
+        name_enc,
+        cap
     );
     if let Some(creator) = creator_id {
         if let Ok(bytes) = hex::decode(creator.trim()) {
@@ -121,10 +129,12 @@ pub fn parse_group_qr(payload: &str) -> Result<ParsedGroupQr> {
         return Err(RelayError::invalid("group QR payload is too large"));
     }
 
+    let mut v_param: Option<&str> = None;
     let mut id_param: Option<&str> = None;
     let mut key_param: Option<&str> = None;
     let mut name_param: Option<&str> = None;
     let mut creator_param: Option<&str> = None;
+    let mut cap_param: Option<&str> = None;
 
     for pair in query.split('&') {
         if pair.is_empty() {
@@ -134,12 +144,25 @@ pub fn parse_group_qr(payload: &str) -> Result<ParsedGroupQr> {
             .split_once('=')
             .ok_or_else(|| RelayError::invalid("malformed query parameter in group QR"))?;
         match k {
+            "v" => v_param = Some(v),
             "id" => id_param = Some(v),
             "key" => key_param = Some(v),
             "name" => name_param = Some(v),
             "creator" => creator_param = Some(v),
+            "cap" => cap_param = Some(v),
             _ => {}
         }
+    }
+
+    let version: u32 = match v_param {
+        None => 1,
+        Some(raw) => raw
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| RelayError::invalid("Требуется обновить Relay"))?,
+    };
+    if version == 0 || version > 2 {
+        return Err(RelayError::invalid("Требуется обновить Relay"));
     }
 
     let id_raw = id_param.ok_or_else(|| RelayError::invalid("group QR is missing id"))?;
@@ -174,12 +197,23 @@ pub fn parse_group_qr(payload: &str) -> Result<ParsedGroupQr> {
         _ => None,
     };
 
+    let capabilities = match cap_param {
+        Some(c) => c
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| RelayError::invalid("group QR capabilities is invalid"))?,
+        None if version == 1 => LEGACY_V1_CAPABILITIES,
+        None => LOCAL_CAPABILITIES,
+    };
+
     Ok(ParsedGroupQr {
+        version,
         group_id_bytes,
         group_id,
         group_key,
         name,
         creator_id,
+        capabilities,
     })
 }
 
@@ -203,16 +237,19 @@ mod tests {
             name: "Поход & Экипаж #1 (2026)!".to_string(),
             group_key: vec![0xAB; 32],
             created_at: 1_700_000_000_000,
+            capabilities: LOCAL_CAPABILITIES,
         };
         let uri = build_group_qr(&info).unwrap();
-        assert!(uri.starts_with("relay://group?id="));
+        assert!(uri.starts_with("relay://group?v=2&id="));
         assert!(uri.contains("&key="));
         assert!(uri.contains("&name="));
 
         let parsed = parse_group_qr(&uri).unwrap();
+        assert_eq!(parsed.version, 2);
         assert_eq!(parsed.group_id, info.group_id);
         assert_eq!(parsed.group_key, [0xAB; 32]);
         assert_eq!(parsed.name, info.name);
+        assert_eq!(parsed.capabilities, LOCAL_CAPABILITIES);
     }
 
     #[test]

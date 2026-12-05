@@ -237,6 +237,7 @@ impl RelayEngine {
             rotation_seq: 0,
             added_at_ms: now_ms(),
             last_seen_ms: None,
+            capabilities: scanned.capabilities,
         };
         self.db.upsert_contact(&contact)?;
         self.start_noise_session(&contact)?;

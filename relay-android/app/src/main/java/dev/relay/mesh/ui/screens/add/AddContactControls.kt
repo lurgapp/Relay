@@ -142,7 +142,7 @@ internal fun ManualKeyPanel(
         Spacer(Modifier.height(20.dp))
         Text("Ключ или приглашение", style = MaterialTheme.typography.headlineMedium, color = Color.White)
         Text(
-            "Вставьте строку контакта relay://id/v1/… или приглашение в группу relay://group?…",
+            "Вставьте строку контакта relay://peer?v=2&… или приглашение в группу relay://group?v=2&…",
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.62f),
             modifier = Modifier.padding(top = 8.dp),
@@ -153,7 +153,7 @@ internal fun ManualKeyPanel(
             onValueChange = { value = it; },
             minLines = 3,
             maxLines = 5,
-            placeholder = { Text("relay://id/v1/… или relay://group?…", color = Color.White.copy(alpha = 0.35f)) },
+            placeholder = { Text("relay://peer?v=2&… или relay://group?v=2&…", color = Color.White.copy(alpha = 0.35f)) },
             shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             colors = OutlinedTextFieldDefaults.colors(

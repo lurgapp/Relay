@@ -6,7 +6,7 @@ use crate::identity::{normalize_nickname, verify_revocation_cert, verify_rotatio
 use crate::models::{
     now_ms, EngineEvents, GroupCipherPayload, GroupMessageContent, GroupMessageEnvelope,
     MediaProgress, MeshPacket, Message, MessageKind, MessageStatus, PeerObservation,
-    MAX_FRAME_BYTES,
+    LEGACY_V1_CAPABILITIES, MAX_FRAME_BYTES,
 };
 
 use super::{validate_manifest, RelayEngine, MAX_TEXT_BYTES};
@@ -19,7 +19,7 @@ impl RelayEngine {
             .db
             .group_key(&group_id)?
             .ok_or_else(|| RelayError::protocol("group key is not available"))?;
-        let aad = bincode::serialize(&packet.header)?;
+        let aad = packet.header.encode()?;
 
         let padded_plaintext = if let Ok(wire_payload) = GroupCipherPayload::decode(&packet.payload)
         {
@@ -76,6 +76,7 @@ impl RelayEngine {
             normalize_nickname(&env.sender_nickname).unwrap_or_else(|_| "Участник".into())
         };
         let now = now_ms();
+        let member_caps = env.sender_capabilities.unwrap_or(LEGACY_V1_CAPABILITIES);
         if !matches!(
             env.content,
             GroupMessageContent::MemberLeft | GroupMessageContent::GroupDeleted
@@ -87,7 +88,15 @@ impl RelayEngine {
                 &env.sender_pubkey,
                 &packet.header.sender_x25519,
                 now,
+                member_caps,
             )?;
+            if sender_id != me.user_id() {
+                let _ = self.db.recompute_group_capabilities(
+                    &group_id,
+                    &me.user_id(),
+                    self.local_capabilities(),
+                );
+            }
         }
 
         self.dispatch_group_content(packet, env, group_id, sender_id, sender_nick, now)
@@ -441,6 +450,11 @@ impl RelayEngine {
                     seconds,
                     events,
                 )?;
+            }
+            GroupMessageContent::Unknown { kind, .. } => {
+                events.warn(format!(
+                    "ignored unsupported group content variant {kind} from newer Relay"
+                ));
             }
             _ => {}
         }

@@ -812,6 +812,10 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -827,7 +831,11 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 // when the library is loaded.
 internal interface IntegrityCheckingUniffiLib : Library {
     // Integrity check functions only
-    fun uniffi_relay_core_checksum_func_verify_ed25519_signature(
+    fun uniffi_relay_core_checksum_func_relay_cap_disappearing(
+): Short
+fun uniffi_relay_core_checksum_func_relay_local_capabilities(
+): Short
+fun uniffi_relay_core_checksum_func_verify_ed25519_signature(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_add_contact_from_qr(
 ): Short
@@ -1070,6 +1078,10 @@ fun uniffi_relay_core_fn_method_relayengine_update_nickname(`ptr`: Pointer,`nick
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_verify_contact_qr(`ptr`: Pointer,`contactUserId`: RustBuffer.ByValue,`qrPayload`: RustBuffer.ByValue,`confirmKeyChange`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_func_relay_cap_disappearing(uniffi_out_err: UniffiRustCallStatus, 
+): Int
+fun uniffi_relay_core_fn_func_relay_local_capabilities(uniffi_out_err: UniffiRustCallStatus, 
+): Int
 fun uniffi_relay_core_fn_func_verify_ed25519_signature(`publicKey`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`signature`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun ffi_relay_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1198,6 +1210,12 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if (lib.uniffi_relay_core_checksum_func_relay_cap_disappearing() != 9632.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_func_relay_local_capabilities() != 50631.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_func_verify_ed25519_signature() != 37203.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2835,7 +2853,8 @@ data class ChatSummary (
     val `nearbyMemberCount`: kotlin.UInt, 
     val `canDelete`: kotlin.Boolean, 
     val `ttl`: kotlin.UByte, 
-    val `autoDeleteSec`: kotlin.UInt?
+    val `autoDeleteSec`: kotlin.UInt?, 
+    val `capabilities`: kotlin.UInt
 ) {
     
     companion object
@@ -2858,6 +2877,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterBoolean.read(buf),
             FfiConverterUByte.read(buf),
             FfiConverterOptionalUInt.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -2872,7 +2892,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterUInt.allocationSize(value.`nearbyMemberCount`) +
             FfiConverterBoolean.allocationSize(value.`canDelete`) +
             FfiConverterUByte.allocationSize(value.`ttl`) +
-            FfiConverterOptionalUInt.allocationSize(value.`autoDeleteSec`)
+            FfiConverterOptionalUInt.allocationSize(value.`autoDeleteSec`) +
+            FfiConverterUInt.allocationSize(value.`capabilities`)
     )
 
     override fun write(value: ChatSummary, buf: ByteBuffer) {
@@ -2887,6 +2908,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterBoolean.write(value.`canDelete`, buf)
             FfiConverterUByte.write(value.`ttl`, buf)
             FfiConverterOptionalUInt.write(value.`autoDeleteSec`, buf)
+            FfiConverterUInt.write(value.`capabilities`, buf)
     }
 }
 
@@ -2905,7 +2927,8 @@ data class Contact (
     val `revoked`: kotlin.Boolean, 
     val `rotationSeq`: kotlin.ULong, 
     val `addedAtMs`: kotlin.Long, 
-    val `lastSeenMs`: kotlin.Long?
+    val `lastSeenMs`: kotlin.Long?, 
+    val `capabilities`: kotlin.UInt
 ) {
     
     companion object
@@ -2930,6 +2953,7 @@ public object FfiConverterTypeContact: FfiConverterRustBuffer<Contact> {
             FfiConverterULong.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterOptionalLong.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -2946,7 +2970,8 @@ public object FfiConverterTypeContact: FfiConverterRustBuffer<Contact> {
             FfiConverterBoolean.allocationSize(value.`revoked`) +
             FfiConverterULong.allocationSize(value.`rotationSeq`) +
             FfiConverterLong.allocationSize(value.`addedAtMs`) +
-            FfiConverterOptionalLong.allocationSize(value.`lastSeenMs`)
+            FfiConverterOptionalLong.allocationSize(value.`lastSeenMs`) +
+            FfiConverterUInt.allocationSize(value.`capabilities`)
     )
 
     override fun write(value: Contact, buf: ByteBuffer) {
@@ -2963,6 +2988,7 @@ public object FfiConverterTypeContact: FfiConverterRustBuffer<Contact> {
             FfiConverterULong.write(value.`rotationSeq`, buf)
             FfiConverterLong.write(value.`addedAtMs`, buf)
             FfiConverterOptionalLong.write(value.`lastSeenMs`, buf)
+            FfiConverterUInt.write(value.`capabilities`, buf)
     }
 }
 
@@ -3068,7 +3094,8 @@ data class GroupInfo (
     val `groupId`: kotlin.String, 
     val `name`: kotlin.String, 
     val `groupKey`: kotlin.ByteArray, 
-    val `createdAt`: kotlin.Long
+    val `createdAt`: kotlin.Long, 
+    val `capabilities`: kotlin.UInt
 ) {
     
     companion object
@@ -3084,6 +3111,7 @@ public object FfiConverterTypeGroupInfo: FfiConverterRustBuffer<GroupInfo> {
             FfiConverterString.read(buf),
             FfiConverterByteArray.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -3091,7 +3119,8 @@ public object FfiConverterTypeGroupInfo: FfiConverterRustBuffer<GroupInfo> {
             FfiConverterString.allocationSize(value.`groupId`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterByteArray.allocationSize(value.`groupKey`) +
-            FfiConverterLong.allocationSize(value.`createdAt`)
+            FfiConverterLong.allocationSize(value.`createdAt`) +
+            FfiConverterUInt.allocationSize(value.`capabilities`)
     )
 
     override fun write(value: GroupInfo, buf: ByteBuffer) {
@@ -3099,6 +3128,7 @@ public object FfiConverterTypeGroupInfo: FfiConverterRustBuffer<GroupInfo> {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterByteArray.write(value.`groupKey`, buf)
             FfiConverterLong.write(value.`createdAt`, buf)
+            FfiConverterUInt.write(value.`capabilities`, buf)
     }
 }
 
@@ -4501,7 +4531,25 @@ public object FfiConverterSequenceTypePeerReputationInfo: FfiConverterRustBuffer
             FfiConverterTypePeerReputationInfo.write(it, buf)
         }
     }
+} fun `relayCapDisappearing`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_func_relay_cap_disappearing(
+        _status)
 }
+    )
+    }
+    
+ fun `relayLocalCapabilities`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_func_relay_local_capabilities(
+        _status)
+}
+    )
+    }
+    
+
         /**
          * Verify a strict Ed25519 signature over `message` (used by Android for
          * verifying signed update manifests on all API levels >= 26).

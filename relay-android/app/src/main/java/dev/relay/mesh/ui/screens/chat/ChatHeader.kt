@@ -60,6 +60,7 @@ import dev.relay.mesh.util.Haptics
 internal fun ChatHeader(
     chat: ChatSummary?,
     peerCount: Int,
+    supportsDisappearing: Boolean = true,
     onBack: () -> Unit,
     onInfo: () -> Unit,
     onGroupQr: () -> Unit,
@@ -178,7 +179,22 @@ internal fun ChatHeader(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Автоудаление сообщений", color = colors.text) },
+                        enabled = supportsDisappearing,
+                        text = {
+                            Column {
+                                Text(
+                                    "Автоудаление сообщений",
+                                    color = if (supportsDisappearing) colors.text else colors.muted,
+                                )
+                                if (!supportsDisappearing) {
+                                    Text(
+                                        "Собеседник использует старую версию Relay",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.muted,
+                                    )
+                                }
+                            }
+                        },
                         onClick = {
                             menuExpanded = false
                             onAutoDelete()

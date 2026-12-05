@@ -68,6 +68,7 @@ import dev.relay.mesh.RelayRuntime
 import dev.relay.mesh.core.ChatKind
 import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.core.Contact
+import dev.relay.mesh.core.RelayException
 import dev.relay.mesh.ui.theme.LocalRelayColors
 import dev.relay.mesh.util.Haptics
 import dev.relay.mesh.util.generateQrBitmap
@@ -190,7 +191,7 @@ internal fun VerifyContactQrDialog(
                 OutlinedTextField(
                     value = qrInput,
                     onValueChange = { qrInput = it; verifyErr = null },
-                    placeholder = { Text("relay://id/v1/…") },
+                    placeholder = { Text("relay://peer?v=2&…") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -211,15 +212,17 @@ internal fun VerifyContactQrDialog(
             }
         },
         confirmButton = {
+            val trimmedQr = qrInput.trim()
             TextButton(
-                enabled = qrInput.trim().startsWith("relay://id/"),
+                enabled = trimmedQr.startsWith("relay://peer", ignoreCase = true) ||
+                    trimmedQr.startsWith("relay://id/", ignoreCase = true),
                 onClick = {
                     scope.launch {
                         runCatching {
                             withContext(Dispatchers.IO) {
                                 RelayRuntime.repository.verifyContactQr(
                                     directContact.userId,
-                                    qrInput.trim(),
+                                    trimmedQr,
                                     confirmChange,
                                 )
                             }
@@ -227,7 +230,9 @@ internal fun VerifyContactQrDialog(
                             onDismiss()
                             Toast.makeText(context, "Ключ контакта подтверждён", Toast.LENGTH_SHORT).show()
                         }.onFailure {
-                            verifyErr = it.message ?: "Ошибка проверки QR"
+                            verifyErr = (it as? RelayException.InvalidInput)?.detail
+                                ?: it.message
+                                ?: "Ошибка проверки QR"
                         }
                     }
                 },

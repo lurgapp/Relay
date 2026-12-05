@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::error::{RelayError, Result};
+use crate::codec::{cert_codec, envelope_codec};
+use crate::error::Result;
 
-use super::{sig64_serde, MediaType, PROTOCOL_VERSION};
+use super::{sig64_serde, MediaType};
 
 // ---------------------------------------------------------------------------
 // Encrypted application envelope
@@ -84,20 +85,19 @@ pub enum EnvelopeBody {
         chat_id: String,
         seconds: Option<u32>,
     },
+    Unknown {
+        kind: u32,
+        raw: Vec<u8>,
+    },
 }
 
 impl Envelope {
     pub fn encode(&self) -> Result<Vec<u8>> {
-        Ok(bincode::serialize(self)?)
+        Ok(envelope_codec::encode_envelope(self))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let envelope: Self = bincode::deserialize(bytes)
-            .map_err(|_| RelayError::protocol("malformed application envelope"))?;
-        if envelope.version != PROTOCOL_VERSION {
-            return Err(RelayError::protocol("unsupported envelope version"));
-        }
-        Ok(envelope)
+        envelope_codec::decode_envelope(bytes)
     }
 }
 
@@ -119,27 +119,15 @@ pub struct KeyRotationCert {
 
 impl KeyRotationCert {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
-        #[derive(Serialize)]
-        struct Canonical<'a> {
-            domain: &'static str,
-            version: u8,
-            old_ed25519: &'a [u8; 32],
-            new_ed25519: &'a [u8; 32],
-            new_x25519: &'a [u8; 32],
-            nickname: &'a str,
-            rotated_at_ms: i64,
-            seq: u64,
-        }
-        Ok(bincode::serialize(&Canonical {
-            domain: "relay-key-rotation-v1",
-            version: self.version,
-            old_ed25519: &self.old_ed25519,
-            new_ed25519: &self.new_ed25519,
-            new_x25519: &self.new_x25519,
-            nickname: &self.nickname,
-            rotated_at_ms: self.rotated_at_ms,
-            seq: self.seq,
-        })?)
+        Ok(cert_codec::encode_key_rotation_canonical(self))
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        Ok(cert_codec::encode_key_rotation_cert(self))
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        cert_codec::decode_key_rotation_cert(bytes)
     }
 }
 
@@ -159,27 +147,7 @@ pub struct KeyRevocationCert {
 
 impl KeyRevocationCert {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
-        #[derive(Serialize)]
-        struct Canonical<'a> {
-            domain: &'static str,
-            version: u8,
-            revoked_ed25519: &'a [u8; 32],
-            revocation_public: &'a [u8; 32],
-            replacement_ed25519: &'a Option<[u8; 32]>,
-            replacement_x25519: &'a Option<[u8; 32]>,
-            revoked_at_ms: i64,
-            reason: &'a str,
-        }
-        Ok(bincode::serialize(&Canonical {
-            domain: "relay-key-revocation-v1",
-            version: self.version,
-            revoked_ed25519: &self.revoked_ed25519,
-            revocation_public: &self.revocation_public,
-            replacement_ed25519: &self.replacement_ed25519,
-            replacement_x25519: &self.replacement_x25519,
-            revoked_at_ms: self.revoked_at_ms,
-            reason: &self.reason,
-        })?)
+        Ok(cert_codec::encode_key_revocation_canonical(self))
     }
 }
 

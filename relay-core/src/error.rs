@@ -67,14 +67,6 @@ impl From<rusqlite::Error> for RelayError {
     }
 }
 
-impl From<bincode::Error> for RelayError {
-    fn from(value: bincode::Error) -> Self {
-        Self::Protocol {
-            detail: format!("binary codec: {value}"),
-        }
-    }
-}
-
 impl From<std::io::Error> for RelayError {
     fn from(value: std::io::Error) -> Self {
         Self::Storage {

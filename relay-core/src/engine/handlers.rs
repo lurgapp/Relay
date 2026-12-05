@@ -297,6 +297,7 @@ impl RelayEngine {
             rotation_seq: 0,
             added_at_ms: now_ms(),
             last_seen_ms: Some(now_ms()),
+            capabilities: 0,
         };
         self.db.upsert_contact(&contact)?;
         Ok(contact)

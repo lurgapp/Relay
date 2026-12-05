@@ -11,6 +11,7 @@ import dev.relay.mesh.core.IdentityInfo
 import dev.relay.mesh.core.MediaType
 import dev.relay.mesh.core.MessageStatus
 import dev.relay.mesh.core.Message
+import dev.relay.mesh.core.RelayException
 import dev.relay.mesh.core.RelayStats
 import dev.relay.mesh.data.RelayRepository
 import dev.relay.mesh.data.markMessagesRead
@@ -224,7 +225,11 @@ class ChatViewModel(
     fun setAutoDelete(seconds: UInt?) {
         viewModelScope.launch {
             runCatching { repository.setChatAutoDelete(chatId, seconds) }
-                .onFailure { _error.value = it.message ?: "Не удалось настроить автоудаление" }
+                .onFailure {
+                    _error.value = (it as? RelayException.InvalidInput)?.detail
+                        ?: it.message
+                        ?: "Не удалось настроить автоудаление"
+                }
         }
     }
 
@@ -258,7 +263,11 @@ class QrViewModel(private val repository: RelayRepository) : ViewModel() {
                     _contact.value = it
                     onAdded(it)
                 }
-                .onFailure { _error.value = it.message ?: "QR не распознан" }
+                .onFailure {
+                    _error.value = (it as? RelayException.InvalidInput)?.detail
+                        ?: it.message
+                        ?: "QR не распознан"
+                }
         }
     }
 

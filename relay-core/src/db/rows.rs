@@ -99,6 +99,7 @@ pub(super) fn contact_from_row(row: &Row<'_>) -> rusqlite::Result<Contact> {
         rotation_seq: row.get::<_, i64>(10)?.max(0) as u64,
         added_at_ms: row.get(11)?,
         last_seen_ms: row.get(12)?,
+        capabilities: row.get::<_, i64>(13)?.max(0) as u32,
     })
 }
 

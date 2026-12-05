@@ -15,6 +15,7 @@ pub use certs::*;
 pub use qr::*;
 
 pub const QR_PREFIX: &str = "relay://id/v1/";
+pub const PEER_QR_PREFIX: &str = "relay://peer?";
 pub const REVOKE_KEY_PREFIX: &str = "relay://revoke-key/v1/";
 
 /// Active-session identity handle. Private keys are kept encrypted in RAM under

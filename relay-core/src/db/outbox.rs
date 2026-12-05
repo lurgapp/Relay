@@ -1,7 +1,7 @@
 use rusqlite::{params, OptionalExtension};
 
 use crate::error::Result;
-use crate::models::{now_ms, MeshPacket};
+use crate::models::{now_ms, DecodedWirePacket, MeshPacket};
 
 use super::rows::blob_id;
 use super::types::StoredPacket;
@@ -181,8 +181,9 @@ impl Database {
         let Some(raw) = stored else {
             return Ok(false);
         };
-        let authorized = match MeshPacket::decode(&raw) {
-            Ok(pkt) => pkt.header.sender_ed25519 == *author_ed25519,
+        let authorized = match MeshPacket::decode_wire(&raw) {
+            Ok(DecodedWirePacket::Current(pkt)) => pkt.header.sender_ed25519 == *author_ed25519,
+            Ok(DecodedWirePacket::FutureTransit(f)) => f.sender_ed25519 == *author_ed25519,
             Err(_) => true,
         };
         if !authorized {

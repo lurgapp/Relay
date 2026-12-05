@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::error::{RelayError, Result};
+use crate::codec::group_codec;
+use crate::error::Result;
 
-use super::{sig64_serde, KeyRevocationCert, KeyRotationCert, MediaManifest, PROTOCOL_VERSION};
+use super::{sig64_serde, KeyRevocationCert, KeyRotationCert, MediaManifest};
 
 /// Per-member ephemeral ECDH encrypted Sender ChainKey wrap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,17 +26,16 @@ pub struct GroupCipherPayload {
 }
 
 impl GroupCipherPayload {
+    pub fn encode_prefix(&self) -> Result<Vec<u8>> {
+        Ok(group_codec::encode_group_cipher_prefix(self))
+    }
+
     pub fn encode(&self) -> Result<Vec<u8>> {
-        Ok(bincode::serialize(self)?)
+        Ok(group_codec::encode_group_cipher_payload(self))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let p: Self = bincode::deserialize(bytes)
-            .map_err(|_| RelayError::protocol("malformed group cipher payload"))?;
-        if p.version != 2 {
-            return Err(RelayError::protocol("unsupported group cipher version"));
-        }
-        Ok(p)
+        group_codec::decode_group_cipher_payload(bytes)
     }
 }
 
@@ -51,6 +51,16 @@ pub struct GroupPlaintext {
     pub ttl_after_read_sec: Option<u32>,
 }
 
+impl GroupPlaintext {
+    pub fn encode(&self) -> Vec<u8> {
+        group_codec::encode_group_plaintext(self)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        group_codec::decode_group_plaintext(bytes)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupMessageEnvelope {
     pub version: u8,
@@ -61,6 +71,8 @@ pub struct GroupMessageEnvelope {
     pub timestamp_ms: i64,
     pub reply_to_id: Option<String>,
     pub ttl_after_read_sec: Option<u32>,
+    #[serde(default)]
+    pub sender_capabilities: Option<u32>,
     pub content: GroupMessageContent,
     #[serde(with = "sig64_serde")]
     pub signature: [u8; 64],
@@ -100,6 +112,10 @@ pub enum GroupMessageContent {
     SetAutoDelete {
         seconds: Option<u32>,
     },
+    Unknown {
+        kind: u32,
+        raw: Vec<u8>,
+    },
 }
 
 /// Signed cryptographic revocation packet (`REVOKE_MSG`).
@@ -121,82 +137,28 @@ pub struct RevokeMessagePayload {
 
 impl RevokeMessagePayload {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
-        #[derive(Serialize)]
-        struct Signed<'a> {
-            domain: &'static str,
-            version: u8,
-            target_packet_id: &'a [u8; 16],
-            also_packet_ids: &'a [[u8; 16]],
-            target_message_id: &'a str,
-            chat_or_group_id: &'a str,
-            author_pubkey: &'a [u8; 32],
-            timestamp_ms: i64,
-        }
-        Ok(bincode::serialize(&Signed {
-            domain: "relay-revoke-msg-v1",
-            version: self.version,
-            target_packet_id: &self.target_packet_id,
-            also_packet_ids: &self.also_packet_ids,
-            target_message_id: &self.target_message_id,
-            chat_or_group_id: &self.chat_or_group_id,
-            author_pubkey: &self.author_pubkey,
-            timestamp_ms: self.timestamp_ms,
-        })?)
+        Ok(group_codec::encode_revoke_canonical(self))
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
-        Ok(bincode::serialize(self)?)
+        Ok(group_codec::encode_revoke_payload(self))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let payload: Self = bincode::deserialize(bytes)
-            .map_err(|_| RelayError::protocol("malformed RevokeMessage payload"))?;
-        if payload.version != PROTOCOL_VERSION {
-            return Err(RelayError::protocol("unsupported RevokeMessage version"));
-        }
-        Ok(payload)
+        group_codec::decode_revoke_payload(bytes)
     }
 }
 
 impl GroupMessageEnvelope {
     pub fn signing_bytes(&self) -> Result<Vec<u8>> {
-        #[derive(Serialize)]
-        struct Signed<'a> {
-            domain: &'static str,
-            version: u8,
-            group_id: &'a str,
-            message_id: &'a str,
-            sender_pubkey: &'a [u8; 32],
-            sender_nickname: &'a str,
-            timestamp_ms: i64,
-            reply_to_id: &'a Option<String>,
-            ttl_after_read_sec: Option<u32>,
-            content: &'a GroupMessageContent,
-        }
-        Ok(bincode::serialize(&Signed {
-            domain: "relay-group-msg-v1",
-            version: self.version,
-            group_id: &self.group_id,
-            message_id: &self.message_id,
-            sender_pubkey: &self.sender_pubkey,
-            sender_nickname: &self.sender_nickname,
-            timestamp_ms: self.timestamp_ms,
-            reply_to_id: &self.reply_to_id,
-            ttl_after_read_sec: self.ttl_after_read_sec,
-            content: &self.content,
-        })?)
+        Ok(group_codec::encode_group_envelope_signing_bytes(self))
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
-        Ok(bincode::serialize(self)?)
+        Ok(group_codec::encode_group_envelope(self))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let env: Self = bincode::deserialize(bytes)
-            .map_err(|_| RelayError::protocol("malformed group message envelope"))?;
-        if env.version != PROTOCOL_VERSION {
-            return Err(RelayError::protocol("unsupported group envelope version"));
-        }
-        Ok(env)
+        group_codec::decode_group_envelope(bytes)
     }
 }

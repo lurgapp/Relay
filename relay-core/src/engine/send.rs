@@ -254,7 +254,7 @@ impl RelayEngine {
             timestamp_ms: timestamp,
             ttl_after_read_sec,
         };
-        let plaintext = bincode::serialize(&plain)?;
+        let plaintext = plain.encode();
         let ciphertext = crypto::aead_encrypt(&key, &nonce, chat_id.as_bytes(), &plaintext)?;
         let body = EnvelopeBody::GroupText {
             chat_id: chat_id.to_string(),

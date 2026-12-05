@@ -93,6 +93,13 @@ pub fn bucket_for_wire_len(needed_wire_len: usize) -> usize {
     needed_wire_len.div_ceil(step) * step
 }
 
+pub fn is_valid_padding_bucket(len: usize) -> bool {
+    if PADDING_BUCKETS.contains(&len) {
+        return true;
+    }
+    len > *PADDING_BUCKETS.last().unwrap_or(&65536) && len % 16384 == 0
+}
+
 /// Pad plaintext using ISO/IEC 7816-4 (`0x80` followed by `0x00`s) so that
 /// `padded.len() + overhead` lands strictly on a fixed bucket size.
 pub fn pad_iso7816_4(plaintext: &[u8], overhead: usize) -> Result<Zeroizing<Vec<u8>>> {
@@ -257,7 +264,7 @@ pub fn packet_pow_hash(packet: &MeshPacket) -> [u8; 32] {
     // Payload work is committed by its BLAKE3 digest and the signature. Hashing
     // the whole payload for every nonce would make a 32 KiB media frame cost
     // hundreds of megabytes of hashing on a phone.
-    if let Ok(header) = bincode::serialize(&packet.header) {
+    if let Ok(header) = packet.header.encode() {
         hasher.update(&header);
     }
     hasher.update(blake3::hash(&packet.payload).as_bytes());

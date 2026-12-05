@@ -275,7 +275,7 @@ fn packets_survive_offline_clock_skew() {
     };
     let plaintext = crypto::pad_iso7816_4(&envelope.encode().unwrap(), 0).unwrap();
     let header = PacketHeader {
-        version: PROTOCOL_VERSION,
+        wire_version: PROTOCOL_VERSION,
         kind: WireKind::Broadcast,
         packet_id: new_packet_id(),
         sender_id: me.user_id(),

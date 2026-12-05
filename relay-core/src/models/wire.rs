@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 
+use crate::codec::wire_codec;
 use crate::error::{RelayError, Result};
 
 use super::{
-    sig64_serde, FRAME_MAGIC, FRAME_OVERHEAD, MAX_FRAME_BYTES, MAX_PACKET_BYTES,
+    sig64_serde, FRAME_MAGIC, FRAME_OVERHEAD, FRAME_VERSION, MAX_FRAME_BYTES, MAX_PACKET_BYTES,
     OUTBOX_PRIORITY_ACK, OUTBOX_PRIORITY_CHUNK, OUTBOX_PRIORITY_MANIFEST, OUTBOX_PRIORITY_TEXT,
-    PROTOCOL_VERSION, WIRE_MAGIC,
 };
 
 // ---------------------------------------------------------------------------
@@ -90,7 +90,7 @@ pub enum CryptoMode {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PacketHeader {
-    pub version: u8,
+    pub wire_version: u8,
     pub kind: WireKind,
     pub packet_id: [u8; 16],
     pub sender_id: String,
@@ -105,6 +105,42 @@ pub struct PacketHeader {
     pub crypto: CryptoMode,
     pub nonce: [u8; 12],
     pub payload_len: u32,
+}
+
+pub type WireHeader = PacketHeader;
+
+impl PacketHeader {
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        Ok(wire_codec::encode_packet_header(self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FutureTransitPacket {
+    pub wire_version: u8,
+    pub packet_id: [u8; 16],
+    pub ttl: u8,
+    pub payload_len: usize,
+    pub kind_label: String,
+    pub sender_ed25519: [u8; 32],
+    pub recipient_tag: [u8; 16],
+    pub expires_at_ms: i64,
+    pub raw_bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecodedWirePacket {
+    Current(MeshPacket),
+    FutureTransit(FutureTransitPacket),
+}
+
+impl DecodedWirePacket {
+    pub fn packet_id(&self) -> [u8; 16] {
+        match self {
+            Self::Current(p) => p.header.packet_id,
+            Self::FutureTransit(f) => f.packet_id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,50 +158,27 @@ pub struct MeshPacket {
 
 impl MeshPacket {
     pub fn encode(&self) -> Result<Vec<u8>> {
-        let body = bincode::serialize(self)?;
-        if body.len() > MAX_PACKET_BYTES {
-            return Err(RelayError::protocol("packet exceeds the maximum wire size"));
-        }
-        let mut out = Vec::with_capacity(WIRE_MAGIC.len() + body.len());
-        out.extend_from_slice(WIRE_MAGIC);
-        out.extend_from_slice(&body);
-        Ok(out)
+        wire_codec::encode_mesh_packet(self)
+    }
+
+    pub fn decode_wire(bytes: &[u8]) -> Result<DecodedWirePacket> {
+        wire_codec::decode_wire_packet(bytes)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() < WIRE_MAGIC.len() || &bytes[..WIRE_MAGIC.len()] != WIRE_MAGIC {
-            return Err(RelayError::protocol("bad relay magic"));
-        }
-        if bytes.len() > MAX_PACKET_BYTES + WIRE_MAGIC.len() {
-            return Err(RelayError::protocol("packet exceeds the maximum wire size"));
-        }
-        let packet: Self = bincode::deserialize(&bytes[WIRE_MAGIC.len()..])?;
-        if packet.header.version != PROTOCOL_VERSION {
-            return Err(RelayError::protocol(format!(
+        match Self::decode_wire(bytes)? {
+            DecodedWirePacket::Current(packet) => Ok(packet),
+            DecodedWirePacket::FutureTransit(future) => Err(RelayError::protocol(format!(
                 "unsupported protocol version {}",
-                packet.header.version
-            )));
+                future.wire_version
+            ))),
         }
-        if packet.payload.len() != packet.header.payload_len as usize {
-            return Err(RelayError::protocol("payload length mismatch"));
-        }
-        Ok(packet)
     }
 
     /// Bytes covered by the Ed25519 signature. The PoW nonce is intentionally
     /// not signed: it is a transport-level anti-abuse stamp.
     pub fn signing_bytes(&self) -> Result<Vec<u8>> {
-        #[derive(Serialize)]
-        struct Signed<'a> {
-            magic: [u8; 4],
-            header: &'a PacketHeader,
-            payload: &'a [u8],
-        }
-        Ok(bincode::serialize(&Signed {
-            magic: *WIRE_MAGIC,
-            header: &self.header,
-            payload: &self.payload,
-        })?)
+        Ok(wire_codec::encode_mesh_signing_bytes(self))
     }
 
     pub fn packet_id_hex(&self) -> String {
@@ -186,7 +199,7 @@ pub struct FrameHeader {
 pub fn encode_frame(packet_id: [u8; 16], offset: u32, total_len: u32, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(FRAME_OVERHEAD + data.len());
     out.extend_from_slice(FRAME_MAGIC);
-    out.push(PROTOCOL_VERSION);
+    out.push(FRAME_VERSION);
     out.extend_from_slice(&packet_id);
     out.extend_from_slice(&offset.to_be_bytes());
     out.extend_from_slice(&total_len.to_be_bytes());
@@ -195,7 +208,10 @@ pub fn encode_frame(packet_id: [u8; 16], offset: u32, total_len: u32, data: &[u8
 }
 
 pub fn decode_frame(bytes: &[u8]) -> Option<(FrameHeader, &[u8])> {
-    if bytes.len() < FRAME_OVERHEAD || &bytes[..2] != FRAME_MAGIC || bytes[2] != PROTOCOL_VERSION {
+    if bytes.len() < FRAME_OVERHEAD
+        || &bytes[..2] != FRAME_MAGIC
+        || !(1..=2).contains(&bytes[2])
+    {
         return None;
     }
     let mut packet_id = [0u8; 16];
@@ -225,8 +241,8 @@ pub fn decode_frame(bytes: &[u8]) -> Option<(FrameHeader, &[u8])> {
 pub fn fragment_packet(packet: &[u8], max_mtu: u32) -> Result<Vec<Vec<u8>>> {
     let mtu = max_mtu.clamp(64, MAX_FRAME_BYTES) as usize;
     let chunk = mtu.saturating_sub(FRAME_OVERHEAD).max(32);
-    let packet_id = MeshPacket::decode(packet)
-        .map(|p| p.header.packet_id)
+    let packet_id = MeshPacket::decode_wire(packet)
+        .map(|p| p.packet_id())
         .map_err(|_| RelayError::protocol("cannot fragment an invalid packet"))?;
     let total_len = packet.len() as u32;
     let mut out = Vec::new();

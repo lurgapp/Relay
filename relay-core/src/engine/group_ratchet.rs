@@ -3,6 +3,8 @@ use std::sync::atomic::Ordering;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
+use crate::codec::group_codec::{decode_chain_dist_payload, encode_chain_dist_payload};
+use crate::codec::varint_len;
 use crate::crypto::{self, blake3_kdf, derive_ecdh_wrap_key, routing_tag};
 use crate::error::{RelayError, Result};
 use crate::group::decode_group_id_hex;
@@ -10,10 +12,33 @@ use crate::identity::{direct_chat_id, Identity};
 use crate::models::{
     new_packet_id, now_ms, Contact, CryptoMode, EnvelopeBody, GroupCipherPayload,
     GroupMessageContent, GroupMessageEnvelope, MeshPacket, PacketHeader, WireKind, WrappedChainKey,
-    OUTBOX_PRIORITY_ACK, OUTBOX_PRIORITY_TEXT, PROTOCOL_VERSION,
+    CURRENT_WIRE_VERSION, OUTBOX_PRIORITY_ACK, OUTBOX_PRIORITY_TEXT, PROTOCOL_VERSION,
 };
 
 use super::{RelayEngine, MAX_RATCHET_SKIP, RELAY_RETENTION_MS};
+
+fn solve_tlv_ciphertext_len(base_overhead: usize, min_ct_len: usize) -> Result<(usize, usize)> {
+    // Field 7 tag is 1 byte: ((7 << 3) | 2) = 0x3A.
+    let min_wire = base_overhead
+        .checked_add(1 + varint_len(min_ct_len as u64) + min_ct_len)
+        .ok_or_else(|| RelayError::protocol("group payload too large"))?;
+    let mut target_wire = crypto::bucket_for_wire_len(min_wire);
+    for _ in 0..8 {
+        let prefix_plus_tag = base_overhead + 1;
+        if target_wire > prefix_plus_tag + min_ct_len {
+            let rem = target_wire - prefix_plus_tag;
+            let approx_ct = rem.saturating_sub(varint_len(rem as u64));
+            for delta in 0..=4 {
+                let ct = approx_ct.saturating_add(delta);
+                if ct >= min_ct_len && prefix_plus_tag + varint_len(ct as u64) + ct == target_wire {
+                    return Ok((target_wire, ct));
+                }
+            }
+        }
+        target_wire = crypto::bucket_for_wire_len(target_wire + 1);
+    }
+    Err(RelayError::protocol("group payload bucket underflow"))
+}
 
 impl RelayEngine {
     pub(super) fn queue_group_presence(&self, group_id: &str) -> Result<()> {
@@ -70,6 +95,7 @@ impl RelayEngine {
                     rotation_seq: 0,
                     added_at_ms: now_ms(),
                     last_seen_ms: None,
+                    capabilities: 0,
                 },
             };
             let _ = self.queue_direct_envelope(
@@ -150,9 +176,7 @@ impl RelayEngine {
                                 &my_tag,
                                 &wrap.ciphertext,
                             ) {
-                                if let Ok((idx, key_bytes)) =
-                                    bincode::deserialize::<(u32, [u8; 32])>(&pt)
-                                {
+                                if let Ok((idx, key_bytes)) = decode_chain_dist_payload(&pt) {
                                     unwrapped = Some((idx, Zeroizing::new(key_bytes)));
                                     break;
                                 }
@@ -172,9 +196,7 @@ impl RelayEngine {
                                 boot_aad.as_bytes(),
                                 boot_ct,
                             ) {
-                                if let Ok((idx, key_bytes)) =
-                                    bincode::deserialize::<(u32, [u8; 32])>(&pt)
-                                {
+                                if let Ok((idx, key_bytes)) = decode_chain_dist_payload(&pt) {
                                     unwrapped = Some((idx, Zeroizing::new(key_bytes)));
                                 }
                             }
@@ -260,6 +282,7 @@ impl RelayEngine {
             sender_nickname: me.nickname.clone(),
             timestamp_ms,
             reply_to_id,
+            sender_capabilities: Some(self.local_capabilities()),
             content,
             ttl_after_read_sec,
             signature: [0u8; 64],
@@ -289,12 +312,10 @@ impl RelayEngine {
             qr_bootstrap_wrap,
             ciphertext: Vec::new(),
         };
-        let empty_overhead = wire_payload.encode()?.len();
-        let needed_wire = empty_overhead + plaintext.len() + 1 + 16;
-        let target_wire = crypto::bucket_for_wire_len(needed_wire);
-        let target_plain = target_wire
-            .checked_sub(empty_overhead + 16)
-            .ok_or_else(|| RelayError::protocol("group payload bucket underflow"))?;
+        let base_overhead = wire_payload.encode_prefix()?.len();
+        let min_ct_len = plaintext.len() + 1 + 16;
+        let (target_wire, target_ct_len) = solve_tlv_ciphertext_len(base_overhead, min_ct_len)?;
+        let target_plain = target_ct_len - 16;
 
         let mut padded_plain = Zeroizing::new(Vec::with_capacity(target_plain));
         padded_plain.extend_from_slice(&plaintext);
@@ -302,7 +323,7 @@ impl RelayEngine {
         padded_plain.resize(target_plain, 0x00);
 
         let header = PacketHeader {
-            version: PROTOCOL_VERSION,
+            wire_version: CURRENT_WIRE_VERSION,
             kind: WireKind::GroupMessage,
             packet_id: new_packet_id(),
             sender_id: me.user_id(),
@@ -316,7 +337,7 @@ impl RelayEngine {
             nonce,
             payload_len: target_wire as u32,
         };
-        let aad = bincode::serialize(&header)?;
+        let aad = header.encode()?;
         let ciphertext = crypto::aead_encrypt(&message_key, &nonce, &aad, &padded_plain)?;
         drop(message_key);
         wire_payload.ciphertext = ciphertext;
@@ -356,7 +377,8 @@ impl RelayEngine {
         let eph_public = PublicKey::from(&eph_secret);
         let members = self.db.chat_members(group_id)?;
         let mut member_wraps = Vec::new();
-        let chain_dist_payload = Zeroizing::new(bincode::serialize(&(chain_index, *chain_key))?);
+        let chain_dist_payload =
+            Zeroizing::new(encode_chain_dist_payload(chain_index, chain_key));
         for member in &members {
             if member.user_id == me.user_id() {
                 continue;

@@ -131,7 +131,7 @@ impl RelayEngine {
             .group_key(chat_id)?
             .ok_or_else(|| RelayError::protocol("group key is not available"))?;
         let plaintext = crypto::aead_decrypt(&key, nonce, chat_id.as_bytes(), ciphertext)?;
-        let inner: GroupPlaintext = bincode::deserialize(&plaintext)
+        let inner = GroupPlaintext::decode(&plaintext)
             .map_err(|_| RelayError::protocol("group plaintext is malformed"))?;
         if inner.sender_id != envelope.sender_id || inner.chat_id != chat_id {
             return Err(RelayError::protocol(

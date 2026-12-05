@@ -162,7 +162,7 @@ fn bootstrap_rejects_application_frames_until_noise_transport_state() {
     let padded = crypto::pad_iso7816_4(&env.encode().unwrap(), 16).unwrap();
     let nonce = crypto::random_nonce();
     let header = PacketHeader {
-        version: PROTOCOL_VERSION,
+        wire_version: PROTOCOL_VERSION,
         kind: WireKind::Text,
         packet_id: new_packet_id(),
         sender_id: alice_id.user_id(),
@@ -176,7 +176,7 @@ fn bootstrap_rejects_application_frames_until_noise_transport_state() {
         nonce,
         payload_len: (padded.len() + 16) as u32,
     };
-    let aad = bincode::serialize(&header).unwrap();
+    let aad = header.encode().unwrap();
     let key = alice_id
         .with_x25519_secret(|xs| Ok(derive_bootstrap_key(xs, &bob_pub)))
         .unwrap();

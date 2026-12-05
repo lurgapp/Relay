@@ -273,7 +273,7 @@ fn group_hash_ratchet_forward_secrecy_and_out_of_order_delivery() {
     assert!(idx >= 4);
     let mk4 = blake3_kdf(&ck4, b"msg");
     let payload_0 = GroupCipherPayload::decode(&pkt_0.payload).unwrap();
-    let aad_0 = bincode::serialize(&pkt_0.header).unwrap();
+    let aad_0 = pkt_0.header.encode().unwrap();
     assert!(
         crypto::aead_decrypt(&mk4, &pkt_0.header.nonce, &aad_0, &payload_0.ciphertext).is_err()
     );

@@ -48,6 +48,7 @@ import androidx.core.content.ContextCompat
 import dev.relay.mesh.RelayRuntime
 import dev.relay.mesh.core.QrContactStatus
 import dev.relay.mesh.core.QrInspection
+import dev.relay.mesh.core.RelayException
 import dev.relay.mesh.ui.theme.LocalRelayColors
 import dev.relay.mesh.util.Haptics
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +95,7 @@ fun AddContactScreen(
                         Haptics.heavy(view)
                         onContactAdded(chatId)
                     }
-                    .onFailure { manualError = it.message ?: "Ключ группы не распознан" }
+                    .onFailure { manualError = it.userErrorMessage("Ключ группы не распознан") }
                 busy = false
                 return@launch
             }
@@ -117,12 +118,12 @@ fun AddContactScreen(
                                 Haptics.heavy(view)
                                 onContactAdded(chatId)
                             }
-                            .onFailure { manualError = it.message ?: "Ключ не распознан" }
+                            .onFailure { manualError = it.userErrorMessage("Ключ не распознан") }
                         busy = false
                     }
                 }
                 .onFailure {
-                    manualError = it.message ?: "Ключ не распознан"
+                    manualError = it.userErrorMessage("Ключ не распознан")
                     busy = false
                 }
         }
@@ -176,6 +177,15 @@ fun AddContactScreen(
                     Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    manualError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.danger,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
+                        )
+                    }
                     Text(
                         text = if (received) "Готово" else "Наведите камеру на QR-код собеседника или приглашение в группу Relay",
                         style = MaterialTheme.typography.bodyMedium,
@@ -246,7 +256,7 @@ fun AddContactScreen(
                                     Haptics.heavy(view)
                                     onContactAdded(chatId)
                                 }
-                                .onFailure { manualError = it.message ?: "Не удалось обновить ключ" }
+                                .onFailure { manualError = it.userErrorMessage("Не удалось обновить ключ") }
                             busy = false
                         }
                     },
@@ -259,4 +269,12 @@ fun AddContactScreen(
             },
         )
     }
+}
+
+private fun Throwable.userErrorMessage(fallback: String): String = when (this) {
+    is RelayException.InvalidInput -> detail
+    is RelayException.Protocol -> detail
+    is RelayException.Crypto -> detail
+    is RelayException.Storage -> detail
+    else -> message ?: fallback
 }

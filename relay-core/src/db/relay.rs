@@ -160,7 +160,7 @@ impl Database {
             params![now],
         )?;
         let mut stmt = conn.prepare(
-            "SELECT packet_id,bytes,kind,stored_at_ms FROM relay_pool
+            "SELECT packet_id,bytes,kind,ttl,stored_at_ms FROM relay_pool
              WHERE last_sent_at_ms IS NULL OR last_sent_at_ms <= ?1
              ORDER BY stored_at_ms ASC LIMIT ?2",
         )?;
@@ -170,7 +170,8 @@ impl Database {
                 packet_id: blob_id(row.get::<_, Vec<u8>>(0)?)?,
                 bytes: row.get(1)?,
                 kind: row.get(2)?,
-                stored_at_ms: row.get(3)?,
+                ttl: row.get::<_, i64>(3)?.clamp(0, 255) as u8,
+                stored_at_ms: row.get(4)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())

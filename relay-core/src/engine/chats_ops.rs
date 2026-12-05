@@ -45,12 +45,14 @@ impl RelayEngine {
         let group_key = crypto::secure_random::<32>();
         let created_at = now_ms();
         let creator_id = me.user_id();
+        let capabilities = self.local_capabilities();
         self.db.ensure_qr_group_chat(
             &group_id,
             &name,
             &group_key,
             Some(&creator_id),
             created_at,
+            capabilities,
         )?;
         self.db.upsert_group_member_seen(
             &group_id,
@@ -59,6 +61,7 @@ impl RelayEngine {
             &me.ed25519_public(),
             &me.x25519_public(),
             created_at,
+            capabilities,
         )?;
         let sys = Message {
             id: new_message_id(),
@@ -83,6 +86,7 @@ impl RelayEngine {
             name,
             group_key: group_key.to_vec(),
             created_at,
+            capabilities,
         })
     }
 
@@ -113,18 +117,21 @@ impl RelayEngine {
                 &me.ed25519_public(),
                 &me.x25519_public(),
                 now_ms(),
+                self.local_capabilities(),
             )?;
             let _ = self.queue_group_presence(&parsed.group_id);
             return Ok(existing);
         }
 
         let created_at = now_ms();
+        let capabilities = self.local_capabilities() & parsed.capabilities;
         self.db.ensure_qr_group_chat(
             &parsed.group_id,
             &parsed.name,
             &parsed.group_key,
             parsed.creator_id.as_deref(),
             created_at,
+            capabilities,
         )?;
         self.db.upsert_group_member_seen(
             &parsed.group_id,
@@ -133,6 +140,7 @@ impl RelayEngine {
             &me.ed25519_public(),
             &me.x25519_public(),
             created_at,
+            self.local_capabilities(),
         )?;
         let sys = Message {
             id: new_message_id(),
@@ -158,6 +166,7 @@ impl RelayEngine {
             name: parsed.name,
             group_key: parsed.group_key.to_vec(),
             created_at,
+            capabilities,
         })
     }
 

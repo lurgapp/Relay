@@ -33,6 +33,7 @@ private val autoDeleteOptions: List<Pair<String, UInt?>> = listOf(
 @Composable
 internal fun AutoDeleteTimerDialog(
     currentSeconds: UInt?,
+    supportsDisappearing: Boolean = true,
     onSelect: (UInt?) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -46,9 +47,13 @@ internal fun AutoDeleteTimerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "Таймер запускается на устройствах только после прочтения сообщения.",
+                    if (supportsDisappearing) {
+                        "Таймер запускается на устройствах только после прочтения сообщения."
+                    } else {
+                        "Собеседник использует старую версию Relay"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted,
+                    color = if (supportsDisappearing) colors.muted else colors.danger,
                     modifier = Modifier.padding(bottom = 6.dp),
                 )
                 autoDeleteOptions.forEach { (label, seconds) ->
@@ -57,7 +62,7 @@ internal fun AutoDeleteTimerDialog(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable {
+                            .clickable(enabled = supportsDisappearing) {
                                 Haptics.tick(view)
                                 onSelect(seconds)
                             }
@@ -66,16 +71,19 @@ internal fun AutoDeleteTimerDialog(
                     ) {
                         RadioButton(
                             selected = selected,
+                            enabled = supportsDisappearing,
                             onClick = {
-                                Haptics.tick(view)
-                                onSelect(seconds)
+                                if (supportsDisappearing) {
+                                    Haptics.tick(view)
+                                    onSelect(seconds)
+                                }
                             },
                             colors = RadioButtonDefaults.colors(selectedColor = colors.accent),
                         )
                         Text(
                             text = label,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = colors.text,
+                            color = if (supportsDisappearing) colors.text else colors.muted,
                             modifier = Modifier.padding(start = 6.dp),
                         )
                     }

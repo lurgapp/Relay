@@ -105,7 +105,7 @@ impl Database {
         )?;
 
         for cert in &id.rotation_certs {
-            let cert_bytes = Zeroizing::new(bincode::serialize(cert)?);
+            let cert_bytes = Zeroizing::new(cert.encode()?);
             tx.execute(
                 "INSERT OR REPLACE INTO key_rotation_history (seq, cert_bytes) VALUES (?1, ?2)",
                 params![cert.seq as i64, cert_bytes.as_slice()],
@@ -116,8 +116,8 @@ impl Database {
             tx.execute(
                 "INSERT INTO contacts
                     (id, nickname, user_id, ed_public, x_public, revocation_public, direct_chat_id,
-                     verified, key_changed_warning, revoked, rotation_seq, added_at_ms, last_seen_ms)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                     verified, key_changed_warning, revoked, rotation_seq, added_at_ms, last_seen_ms, capabilities)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
                 params![
                     c.id,
                     c.nickname,
@@ -132,6 +132,7 @@ impl Database {
                     c.rotation_seq as i64,
                     c.added_at_ms,
                     c.last_seen_ms,
+                    c.capabilities as i64,
                 ],
             )?;
         }
@@ -140,8 +141,8 @@ impl Database {
             tx.execute(
                 "INSERT INTO chats
                     (id, kind, title, ttl, sender_key, sender_key_epoch, creator_id, created_at_ms,
-                     last_message_at_ms, last_message_preview, unread, auto_delete_sec)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                     last_message_at_ms, last_message_preview, unread, auto_delete_sec, capabilities)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
                 params![
                     chat.id,
                     chat_kind_str(chat.kind),
@@ -155,6 +156,7 @@ impl Database {
                     chat.last_message_preview,
                     chat.unread as i64,
                     chat.auto_delete_sec.map(|v| v as i64),
+                    chat.capabilities as i64,
                 ],
             )?;
             for member in &chat.members {

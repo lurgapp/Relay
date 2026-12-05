@@ -56,6 +56,7 @@ impl Database {
                 rotation_seq: c.rotation_seq,
                 added_at_ms: c.added_at_ms,
                 last_seen_ms: c.last_seen_ms,
+                capabilities: c.capabilities,
             })
             .collect();
 
@@ -96,11 +97,12 @@ impl Database {
             String,
             i64,
             Option<i64>,
+            i64,
         )> = {
             let conn = self.conn.lock();
             let mut stmt = conn.prepare(
                 "SELECT id,kind,title,ttl,sender_key,sender_key_epoch,creator_id,created_at_ms,
-                        last_message_at_ms,last_message_preview,unread,auto_delete_sec
+                        last_message_at_ms,last_message_preview,unread,auto_delete_sec,capabilities
                  FROM chats",
             )?;
             let rows = stmt.query_map([], |r| {
@@ -117,6 +119,7 @@ impl Database {
                     r.get(9)?,
                     r.get(10)?,
                     r.get(11)?,
+                    r.get(12)?,
                 ))
             })?;
             rows.filter_map(|r| r.ok()).collect()
@@ -136,6 +139,7 @@ impl Database {
             last_message_preview,
             unread,
             auto_delete_sec,
+            capabilities,
         ) in raw_chats
         {
             let sender_key = match sender_key_blob {
@@ -182,6 +186,7 @@ impl Database {
                         None
                     }
                 }),
+                capabilities: capabilities.max(0) as u32,
                 members,
             });
         }

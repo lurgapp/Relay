@@ -8,6 +8,7 @@ use super::*;
 use tempfile::TempDir;
 
 mod backup_and_ephemeral;
+mod compatibility;
 mod groups;
 mod hardening;
 mod messaging;

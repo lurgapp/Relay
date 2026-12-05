@@ -58,7 +58,9 @@ impl RelayEngine {
     }
 
     pub fn qr_payload(&self) -> Result<String> {
-        Ok(self.require_identity()?.qr_payload())
+        Ok(self
+            .require_identity()?
+            .qr_payload_with_capabilities(self.local_capabilities()))
     }
 
     pub fn fingerprint(&self) -> Result<String> {

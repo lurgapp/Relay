@@ -1,11 +1,15 @@
 use snow::HandshakeState;
 
+use crate::codec::wire_codec::{
+    decode_noise_handshake_payload, encode_noise_handshake_payload,
+};
 use crate::crypto;
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{
     now_ms, Contact, EngineEvents, Envelope, EnvelopeBody, MeshPacket, MessageKind, MessageStatus,
-    WireKind, OUTBOX_PRIORITY_ACK, PROTOCOL_VERSION,
+    PeerObservation, WireKind, CURRENT_WIRE_VERSION, LEGACY_V1_CAPABILITIES, OUTBOX_PRIORITY_ACK,
+    PROTOCOL_VERSION,
 };
 
 use super::{NoiseSession, RelayEngine, NOISE_RECOVERY_COOLDOWN_SECS};
@@ -263,9 +267,11 @@ impl RelayEngine {
         handshake
             .read_message(data, &mut payload)
             .map_err(|_| RelayError::crypto("Noise handshake 1 authentication failed"))?;
+        let hs_payload =
+            encode_noise_handshake_payload(CURRENT_WIRE_VERSION, self.local_capabilities());
         let mut reply = vec![0u8; 8192];
         let len = handshake
-            .write_message(&[], &mut reply)
+            .write_message(&hs_payload, &mut reply)
             .map_err(|_| RelayError::crypto("could not write Noise handshake 2"))?;
         reply.truncate(len);
         self.pending_handshakes.lock().insert(
@@ -293,18 +299,30 @@ impl RelayEngine {
             return Err(RelayError::protocol("Noise role mismatch at step 2"));
         };
         let mut payload = vec![0u8; 8192];
-        handshake
+        let payload_len = handshake
             .read_message(data, &mut payload)
             .map_err(|_| RelayError::crypto("Noise handshake 2 authentication failed"))?;
+        let peer_caps = if payload_len == 0 {
+            LEGACY_V1_CAPABILITIES
+        } else {
+            decode_noise_handshake_payload(&payload[..payload_len])
+                .map(|(_, caps)| caps)
+                .unwrap_or(LEGACY_V1_CAPABILITIES)
+        };
+        let hs_payload =
+            encode_noise_handshake_payload(CURRENT_WIRE_VERSION, self.local_capabilities());
         let mut reply = vec![0u8; 8192];
         let len = handshake
-            .write_message(&[], &mut reply)
+            .write_message(&hs_payload, &mut reply)
             .map_err(|_| RelayError::crypto("could not write Noise handshake 3"))?;
         reply.truncate(len);
         let transport = handshake
             .into_stateless_transport_mode()
             .map_err(|_| RelayError::crypto("could not enter Noise transport mode"))?;
         drop(pending);
+        let _ = self.db.set_contact_capabilities(peer_id, peer_caps);
+        let mut updated_contact = contact.clone();
+        updated_contact.capabilities = peer_caps;
         self.sessions.lock().insert(
             peer_id.to_string(),
             NoiseSession {
@@ -312,11 +330,17 @@ impl RelayEngine {
             },
         );
         let _ = self.db.clear_noise_outbox(peer_id);
-        if let Err(error) = self.reencrypt_pending_direct_texts(contact) {
+        if let Err(error) = self.reencrypt_pending_direct_texts(&updated_contact) {
             events.warn(format!("could not re-encrypt queued texts: {error}"));
         }
-        self.enqueue_noise_message(me, contact, peer_id, 3, reply)?;
-        self.flush_post_handshake_control(peer_id, contact);
+        self.enqueue_noise_message(me, &updated_contact, peer_id, 3, reply)?;
+        self.flush_post_handshake_control(peer_id, &updated_contact);
+        events.peers.push(PeerObservation {
+            peer_id: peer_id.to_string(),
+            nickname: updated_contact.nickname.clone(),
+            rssi_dbm: 0,
+            last_seen_ms: now_ms(),
+        });
         events.warn("Noise_XX session established");
         Ok(())
     }
@@ -337,13 +361,23 @@ impl RelayEngine {
             return Err(RelayError::protocol("Noise role mismatch at step 3"));
         };
         let mut payload = vec![0u8; 8192];
-        handshake
+        let payload_len = handshake
             .read_message(data, &mut payload)
             .map_err(|_| RelayError::crypto("Noise handshake 3 authentication failed"))?;
+        let peer_caps = if payload_len == 0 {
+            LEGACY_V1_CAPABILITIES
+        } else {
+            decode_noise_handshake_payload(&payload[..payload_len])
+                .map(|(_, caps)| caps)
+                .unwrap_or(LEGACY_V1_CAPABILITIES)
+        };
         let transport = handshake
             .into_stateless_transport_mode()
             .map_err(|_| RelayError::crypto("could not enter Noise transport mode"))?;
         drop(pending);
+        let _ = self.db.set_contact_capabilities(&peer_id, peer_caps);
+        let mut updated_contact = contact.clone();
+        updated_contact.capabilities = peer_caps;
         self.sessions.lock().insert(
             peer_id.clone(),
             NoiseSession {
@@ -351,15 +385,25 @@ impl RelayEngine {
             },
         );
         let _ = self.db.clear_noise_outbox(&peer_id);
-        if let Err(error) = self.reencrypt_pending_direct_texts(contact) {
+        if let Err(error) = self.reencrypt_pending_direct_texts(&updated_contact) {
             events.warn(format!("could not re-encrypt queued texts: {error}"));
         }
         // Both sides are now in Noise TransportState, so this ACK is encrypted
         // with Noise (never Bootstrap).
-        if let Err(error) = self.send_ack(contact, &contact.direct_chat_id, message_id) {
+        if let Err(error) = self.send_ack(
+            &updated_contact,
+            &updated_contact.direct_chat_id,
+            message_id,
+        ) {
             events.warn(format!("could not ACK Noise handshake 3: {error}"));
         }
-        self.flush_post_handshake_control(&peer_id, contact);
+        self.flush_post_handshake_control(&peer_id, &updated_contact);
+        events.peers.push(PeerObservation {
+            peer_id,
+            nickname: updated_contact.nickname.clone(),
+            rssi_dbm: 0,
+            last_seen_ms: now_ms(),
+        });
         events.warn("Noise_XX session established");
         Ok(())
     }

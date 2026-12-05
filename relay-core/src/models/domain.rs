@@ -89,6 +89,7 @@ pub struct Contact {
     pub rotation_seq: u64,
     pub added_at_ms: i64,
     pub last_seen_ms: Option<i64>,
+    pub capabilities: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -178,6 +179,7 @@ pub struct GroupInfo {
     pub name: String,
     pub group_key: Vec<u8>,
     pub created_at: i64,
+    pub capabilities: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -193,6 +195,7 @@ pub struct ChatSummary {
     pub can_delete: bool,
     pub ttl: u8,
     pub auto_delete_sec: Option<u32>,
+    pub capabilities: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

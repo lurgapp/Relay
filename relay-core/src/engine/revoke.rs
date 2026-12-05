@@ -7,7 +7,8 @@ use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{
     new_packet_id, now_ms, ChatKind, CryptoMode, EngineEvents, MeshPacket, PacketHeader,
-    RevokeMessagePayload, WireKind, BROADCAST_TAG, OUTBOX_PRIORITY_ACK, PROTOCOL_VERSION,
+    RevokeMessagePayload, WireKind, BROADCAST_TAG, CURRENT_WIRE_VERSION, OUTBOX_PRIORITY_ACK,
+    PROTOCOL_VERSION,
 };
 
 use super::ephemeral::shred_media_files;
@@ -106,7 +107,7 @@ impl RelayEngine {
         let encoded = payload.encode()?;
         let padded = crypto::pad_iso7816_4(&encoded, 0)?;
         let header = PacketHeader {
-            version: PROTOCOL_VERSION,
+            wire_version: CURRENT_WIRE_VERSION,
             kind: WireKind::RevokeMessage,
             packet_id: new_packet_id(),
             sender_id: me.user_id(),

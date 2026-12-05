@@ -9,7 +9,7 @@ fn qr_group_create_export_join_and_encrypted_delivery() {
     assert_eq!(group.name, "Экипаж #1");
 
     let qr = alice.export_group_qr(group.group_id.clone()).unwrap();
-    assert!(qr.starts_with("relay://group?id="));
+    assert!(qr.starts_with("relay://group?v=2&id="));
 
     // Bob joins purely from QR without ever adding Alice as a direct contact.
     let joined = bob.join_group_from_qr(qr).unwrap();
@@ -163,6 +163,7 @@ fn qr_group_rejects_forged_inner_signature() {
         sender_nickname: "Alice".into(),
         timestamp_ms: now_ms(),
         reply_to_id: None,
+        sender_capabilities: None,
         content: GroupMessageContent::Text {
             text: "подделка".into(),
         },
@@ -172,7 +173,7 @@ fn qr_group_rejects_forged_inner_signature() {
     let plaintext = env.encode().unwrap();
     let nonce = crypto::random_nonce();
     let header = PacketHeader {
-        version: PROTOCOL_VERSION,
+        wire_version: PROTOCOL_VERSION,
         kind: WireKind::GroupMessage,
         packet_id: new_packet_id(),
         sender_id: me.user_id(),
@@ -186,7 +187,7 @@ fn qr_group_rejects_forged_inner_signature() {
         nonce,
         payload_len: (plaintext.len() + 16) as u32,
     };
-    let aad = bincode::serialize(&header).unwrap();
+    let aad = header.encode().unwrap();
     let ciphertext = crypto::aead_encrypt(&key, &nonce, &aad, &plaintext).unwrap();
     let mut packet = me
         .with_signing_key(|sk| crypto::sign_packet(header, ciphertext, sk))

@@ -6,7 +6,7 @@ use crate::identity::{direct_chat_id, Identity};
 use crate::models::{
     new_message_id, now_ms, ChatKind, DeliveryReceipt, EngineEvents, Envelope, EnvelopeBody,
     GroupMessageContent, MeshPacket, Message, MessageKind, MessageStatus, WireKind,
-    OUTBOX_PRIORITY_ACK,
+    CAP_DISAPPEARING, OUTBOX_PRIORITY_ACK,
 };
 
 use super::RelayEngine;
@@ -63,6 +63,14 @@ impl RelayEngine {
             ));
         }
         let normalized = seconds.filter(|&s| s > 0);
+        if normalized.is_some() {
+            let caps = self.db.chat_capabilities(&chat_id)?;
+            if (caps & CAP_DISAPPEARING) == 0 {
+                return Err(RelayError::invalid(
+                    "Собеседник использует старую версию Relay",
+                ));
+            }
+        }
         self.db.set_chat_auto_delete(&chat_id, normalized)?;
 
         let sys_text = match normalized {

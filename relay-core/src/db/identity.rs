@@ -124,7 +124,7 @@ impl Database {
     }
 
     pub fn save_rotation_cert(&self, cert: &KeyRotationCert) -> Result<()> {
-        let bytes = bincode::serialize(cert)?;
+        let bytes = cert.encode()?;
         let conn = self.conn.lock();
         conn.execute(
             "INSERT OR REPLACE INTO key_rotation_history (seq, cert_bytes) VALUES (?1, ?2)",
@@ -140,7 +140,7 @@ impl Database {
         let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
         let mut out = Vec::new();
         for blob in rows.filter_map(|r| r.ok()) {
-            if let Ok(cert) = bincode::deserialize::<KeyRotationCert>(&blob) {
+            if let Ok(cert) = KeyRotationCert::decode(&blob) {
                 out.push(cert);
             }
         }

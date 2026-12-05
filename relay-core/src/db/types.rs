@@ -33,5 +33,6 @@ pub struct StoredRelayPacket {
     pub packet_id: [u8; 16],
     pub bytes: Vec<u8>,
     pub kind: String,
+    pub ttl: u8,
     pub stored_at_ms: i64,
 }

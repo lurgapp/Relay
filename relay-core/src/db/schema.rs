@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS contacts (
     revoked INTEGER NOT NULL DEFAULT 0,
     rotation_seq INTEGER NOT NULL DEFAULT 0,
     added_at_ms INTEGER NOT NULL,
-    last_seen_ms INTEGER
+    last_seen_ms INTEGER,
+    capabilities INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS chats (
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS chats (
     last_message_at_ms INTEGER NOT NULL DEFAULT 0,
     last_message_preview TEXT NOT NULL DEFAULT '',
     unread INTEGER NOT NULL DEFAULT 0,
-    auto_delete_sec INTEGER
+    auto_delete_sec INTEGER,
+    capabilities INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS chat_members (
@@ -69,6 +71,7 @@ CREATE TABLE IF NOT EXISTS chat_members (
     ed_public BLOB NOT NULL,
     x_public BLOB NOT NULL,
     last_seen_ms INTEGER,
+    capabilities INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (chat_id, user_id),
     FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
 );
@@ -214,8 +217,21 @@ impl Database {
             params![BROADCAST_CHAT_ID, now_ms()],
         )?;
         Self::ensure_column(&conn, "chat_members", "last_seen_ms", "INTEGER")?;
+        Self::ensure_column(
+            &conn,
+            "chat_members",
+            "capabilities",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
         Self::ensure_column(&conn, "chats", "creator_id", "TEXT")?;
         Self::ensure_column(&conn, "chats", "auto_delete_sec", "INTEGER")?;
+        Self::ensure_column(&conn, "chats", "capabilities", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::ensure_column(
+            &conn,
+            "contacts",
+            "capabilities",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
         Self::ensure_column(&conn, "messages", "ttl_after_read_sec", "INTEGER")?;
         Self::ensure_column(&conn, "messages", "delete_at_ms", "INTEGER")?;
         conn.execute(

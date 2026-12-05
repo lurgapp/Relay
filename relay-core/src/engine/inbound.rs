@@ -7,7 +7,8 @@ use crate::crypto::{self, derive_bootstrap_key, routing_tag, verify_packet_signa
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{
-    now_ms, CryptoMode, EngineEvents, Envelope, EnvelopeBody, MeshPacket, WireKind, BROADCAST_TAG,
+    now_ms, CryptoMode, DecodedWirePacket, EngineEvents, Envelope, EnvelopeBody,
+    FutureTransitPacket, MeshPacket, WireKind, BROADCAST_TAG,
 };
 
 use super::{RelayEngine, MAX_CLOCK_SKEW_MS, MAX_RELAY_TTL, MAX_TEXT_BYTES, RELAY_RETENTION_MS};
@@ -46,7 +47,7 @@ impl RelayEngine {
                 }
                 let sender_x = PublicKey::from(packet.header.sender_x25519);
                 let key = me.with_x25519_secret(|xs| Ok(derive_bootstrap_key(xs, &sender_x)))?;
-                let aad = bincode::serialize(&packet.header)?;
+                let aad = packet.header.encode()?;
                 Zeroizing::new(crypto::aead_decrypt(
                     &key,
                     &packet.header.nonce,
@@ -187,6 +188,13 @@ impl RelayEngine {
             (EnvelopeBody::SetAutoDelete { chat_id, seconds }, WireKind::SetAutoDelete) => {
                 self.handle_set_auto_delete(packet, envelope, chat_id, *seconds, me)
             }
+            (EnvelopeBody::Unknown { kind, .. }, _) => {
+                let mut events = EngineEvents::default();
+                events.warn(format!(
+                    "ignored unsupported envelope body variant {kind} from newer Relay"
+                ));
+                Ok(events)
+            }
             _ => Err(RelayError::protocol(
                 "envelope body does not match the packet kind",
             )),
@@ -250,6 +258,43 @@ impl RelayEngine {
         Ok(true)
     }
 
+    fn handle_future_transit_packet(
+        &self,
+        link_peer_id: &str,
+        future: FutureTransitPacket,
+        events: &mut EngineEvents,
+    ) -> Result<()> {
+        if future.ttl > MAX_RELAY_TTL {
+            events.warn("dropped a future-version packet with an impossible TTL");
+            return Ok(());
+        }
+        {
+            let bloom = self.bloom.lock();
+            if bloom.contains(&future.packet_id) {
+                return Ok(());
+            }
+        }
+        if self.db.is_seen(&future.packet_id)? {
+            self.bloom.lock().insert(&future.packet_id);
+            return Ok(());
+        }
+        if !self.allow_packet(&format!("link:{link_peer_id}")) {
+            events.warn("rate limit exceeded; future packet dropped");
+            return Ok(());
+        }
+        if future.ttl > 0 {
+            if let Err(error) = self.store_future_relay(
+                &future,
+                future.ttl.saturating_sub(1),
+                link_peer_id,
+            ) {
+                events.warn(format!("relay pool rejected a future packet: {error}"));
+            }
+            self.remember_seen(&future.packet_id);
+        }
+        Ok(())
+    }
+
     pub(super) fn handle_wire_packet(
         &self,
         link_peer_id: &str,
@@ -257,8 +302,12 @@ impl RelayEngine {
     ) -> Result<EngineEvents> {
         let mut events = EngineEvents::default();
         self.record_inbound_traffic_and_update_pow();
-        let packet = match MeshPacket::decode(bytes) {
-            Ok(packet) => packet,
+        let packet = match MeshPacket::decode_wire(bytes) {
+            Ok(DecodedWirePacket::Current(packet)) => packet,
+            Ok(DecodedWirePacket::FutureTransit(future)) => {
+                self.handle_future_transit_packet(link_peer_id, future, &mut events)?;
+                return Ok(events);
+            }
             Err(error) => {
                 events.warn(error.to_string());
                 return Ok(events);

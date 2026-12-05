@@ -1,4 +1,5 @@
 mod backup;
+mod codec;
 mod crypto;
 mod db;
 mod engine;

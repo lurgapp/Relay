@@ -39,6 +39,7 @@ import dev.relay.mesh.RelayRuntime
 import dev.relay.mesh.core.ChatKind
 import dev.relay.mesh.core.MediaType
 import dev.relay.mesh.core.Message
+import dev.relay.mesh.core.relayCapDisappearing
 import dev.relay.mesh.media.MediaPipeline
 import dev.relay.mesh.service.ActiveChatTracker
 import dev.relay.mesh.service.MessageNotifications
@@ -80,6 +81,15 @@ fun ChatScreen(
     val contacts by repository.contacts.collectAsStateWithLifecycle()
     val directContact = remember(contacts, chatId) {
         contacts.firstOrNull { it.directChatId == chatId }
+    }
+    val supportsDisappearing = remember(chat, directContact) {
+        val currentChat = chat
+        val capDisappearing = relayCapDisappearing()
+        when (currentChat?.kind) {
+            ChatKind.DIRECT -> ((directContact?.capabilities ?: currentChat.capabilities) and capDisappearing) != 0u
+            ChatKind.GROUP -> (currentChat.capabilities and capDisappearing) != 0u
+            else -> false
+        }
     }
     var showVerifyQrDialog by remember { mutableStateOf(false) }
     val replyTo by vm.replyTo.collectAsStateWithLifecycle()
@@ -188,6 +198,7 @@ fun ChatScreen(
         ChatHeader(
             chat = chat,
             peerCount = nodeCount,
+            supportsDisappearing = supportsDisappearing,
             onBack = {
                 hideKeyboard()
                 onRequestClose()
@@ -342,6 +353,7 @@ fun ChatScreen(
     if (showAutoDelete && chat?.kind != ChatKind.BROADCAST) {
         AutoDeleteTimerDialog(
             currentSeconds = chat?.autoDeleteSec,
+            supportsDisappearing = supportsDisappearing,
             onSelect = { sec ->
                 showAutoDelete = false
                 vm.setAutoDelete(sec)

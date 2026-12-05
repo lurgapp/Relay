@@ -127,7 +127,9 @@ impl Database {
                     (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id),
                     (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id AND m.user_id!=?1 AND COALESCE(m.last_seen_ms,0)>=?2),
                     c.creator_id,
-                    c.auto_delete_sec
+                    c.auto_delete_sec,
+                    c.capabilities,
+                    COALESCE((SELECT ct.capabilities FROM contacts ct WHERE ct.direct_chat_id=c.id LIMIT 1), 0)
              FROM chats c
              ORDER BY (c.kind='broadcast') DESC,
                       COALESCE((SELECT MAX(m.rowid) FROM messages m WHERE m.chat_id=c.id), 0) DESC,
@@ -146,7 +148,14 @@ impl Database {
                     None
                 }
             });
+            let chat_caps = row.get::<_, i64>(11)?.max(0) as u32;
+            let contact_caps = row.get::<_, i64>(12)?.max(0) as u32;
             let parsed_kind = parse_chat_kind(&kind);
+            let capabilities = match parsed_kind {
+                ChatKind::Direct => contact_caps,
+                ChatKind::Group => chat_caps,
+                ChatKind::Broadcast => 0,
+            };
             let can_delete = match parsed_kind {
                 ChatKind::Direct => true,
                 ChatKind::Group => {
@@ -169,6 +178,7 @@ impl Database {
                 can_delete,
                 ttl: row.get::<_, i64>(6)?.clamp(0, 255) as u8,
                 auto_delete_sec,
+                capabilities,
             })
         })?;
         for chat in rows {
@@ -183,6 +193,29 @@ impl Database {
             chats.push(chat);
         }
         Ok(chats)
+    }
+
+    pub fn chat_capabilities(&self, chat_id: &str) -> Result<u32> {
+        let conn = self.conn.lock();
+        let row: Option<(String, i64, i64)> = conn
+            .query_row(
+                "SELECT c.kind, c.capabilities,
+                        COALESCE((SELECT ct.capabilities FROM contacts ct WHERE ct.direct_chat_id=c.id LIMIT 1), 0)
+                 FROM chats c WHERE c.id=?1",
+                params![chat_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        match row {
+            Some((kind, chat_caps, contact_caps)) => match parse_chat_kind(&kind) {
+                ChatKind::Direct => Ok(contact_caps.max(0) as u32),
+                ChatKind::Group => Ok(chat_caps.max(0) as u32),
+                ChatKind::Broadcast => Ok(0),
+            },
+            None => Err(RelayError::UnknownChat {
+                chat_id: chat_id.to_string(),
+            }),
+        }
     }
 
     pub fn mark_chat_read(&self, chat_id: &str) -> Result<()> {

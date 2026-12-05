@@ -34,16 +34,18 @@ impl Database {
         group_key: &[u8; 32],
         creator_id: Option<&str>,
         created_at: i64,
+        capabilities: u32,
     ) -> Result<()> {
         let sealed = self.seal_secret(format!("group:{group_id}").as_bytes(), group_key)?;
         let conn = self.conn.lock();
         conn.execute(
-            "INSERT INTO chats (id, kind, title, ttl, sender_key, sender_key_epoch, creator_id, created_at_ms)
-             VALUES (?1, 'group', ?2, 5, ?3, 1, ?4, ?5)
+            "INSERT INTO chats (id, kind, title, ttl, sender_key, sender_key_epoch, creator_id, created_at_ms, capabilities)
+             VALUES (?1, 'group', ?2, 5, ?3, 1, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET
                 title=?2,
-                creator_id=COALESCE(chats.creator_id, excluded.creator_id)",
-            params![group_id, name, sealed, creator_id, created_at],
+                creator_id=COALESCE(chats.creator_id, excluded.creator_id),
+                capabilities=CASE WHEN chats.capabilities != 0 THEN (chats.capabilities & excluded.capabilities) ELSE excluded.capabilities END",
+            params![group_id, name, sealed, creator_id, created_at, capabilities as i64],
         )?;
         Ok(())
     }
@@ -246,7 +248,7 @@ impl Database {
         let conn = self.conn.lock();
         let row = conn
             .query_row(
-                "SELECT id, title, sender_key, created_at_ms FROM chats WHERE id=?1 AND kind='group'",
+                "SELECT id, title, sender_key, created_at_ms, capabilities FROM chats WHERE id=?1 AND kind='group'",
                 params![group_id],
                 |row| {
                     Ok((
@@ -254,13 +256,14 @@ impl Database {
                         row.get::<_, String>(1)?,
                         row.get::<_, Option<Vec<u8>>>(2)?,
                         row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?.max(0) as u32,
                     ))
                 },
             )
             .optional()?;
         drop(conn);
         match row {
-            Some((id, name, Some(blob), created_at)) => {
+            Some((id, name, Some(blob), created_at, capabilities)) => {
                 let raw = self.open_secret(format!("group:{id}").as_bytes(), &blob)?;
                 if raw.len() != 32 {
                     return Ok(None);
@@ -270,6 +273,7 @@ impl Database {
                     name,
                     group_key: raw.to_vec(),
                     created_at,
+                    capabilities,
                 }))
             }
             _ => Ok(None),
@@ -291,15 +295,17 @@ impl Database {
         ed_public: &[u8; 32],
         x_public: &[u8; 32],
         last_seen_ms: i64,
+        capabilities: u32,
     ) -> Result<()> {
         let conn = self.conn.lock();
         conn.execute(
-            "INSERT INTO chat_members (chat_id, user_id, nickname, ed_public, x_public, last_seen_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO chat_members (chat_id, user_id, nickname, ed_public, x_public, last_seen_ms, capabilities)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(chat_id, user_id) DO UPDATE SET
                 nickname = excluded.nickname,
                 ed_public = excluded.ed_public,
-                last_seen_ms = MAX(COALESCE(chat_members.last_seen_ms, 0), excluded.last_seen_ms)",
+                last_seen_ms = MAX(COALESCE(chat_members.last_seen_ms, 0), excluded.last_seen_ms),
+                capabilities = CASE WHEN excluded.capabilities != 0 THEN excluded.capabilities ELSE chat_members.capabilities END",
             params![
                 chat_id,
                 user_id,
@@ -307,9 +313,49 @@ impl Database {
                 ed_public.to_vec(),
                 x_public.to_vec(),
                 last_seen_ms,
+                capabilities as i64,
             ],
         )?;
         Ok(())
+    }
+
+    pub fn recompute_group_capabilities(
+        &self,
+        chat_id: &str,
+        my_user_id: &str,
+        local_caps: u32,
+    ) -> Result<u32> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT capabilities FROM chat_members WHERE chat_id=?1 AND user_id!=?2 AND capabilities > 0",
+        )?;
+        let member_caps: Vec<u32> = stmt
+            .query_map(params![chat_id, my_user_id], |r| {
+                Ok(r.get::<_, i64>(0)?.max(0) as u32)
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        drop(stmt);
+        if member_caps.is_empty() {
+            let current: u32 = conn
+                .query_row(
+                    "SELECT capabilities FROM chats WHERE id=?1",
+                    params![chat_id],
+                    |r| Ok(r.get::<_, i64>(0)?.max(0) as u32),
+                )
+                .optional()?
+                .unwrap_or(local_caps);
+            return Ok(current);
+        }
+        let mut agg = local_caps;
+        for c in member_caps {
+            agg &= c;
+        }
+        conn.execute(
+            "UPDATE chats SET capabilities=?2 WHERE id=?1",
+            params![chat_id, agg as i64],
+        )?;
+        Ok(agg)
     }
 
     pub fn replace_group_members(&self, chat_id: &str, members: &[MemberDescriptor]) -> Result<()> {
