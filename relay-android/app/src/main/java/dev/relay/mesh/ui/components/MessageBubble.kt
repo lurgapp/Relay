@@ -3,9 +3,11 @@ package dev.relay.mesh.ui.components
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,19 +24,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +68,7 @@ private val senderPalette = listOf(
     Color(0xFF6B9E2E),
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(
     message: Message,
@@ -68,12 +79,17 @@ fun MessageBubble(
     modifier: Modifier = Modifier,
     replyPreview: Message? = null,
     highlighted: Boolean = false,
+    onRevokeForEveryone: (Message) -> Unit = {},
 ) {
     val colors = LocalRelayColors.current
     if (message.kind == MessageKind.SYSTEM) {
         SystemMessage(message, modifier)
         return
     }
+
+    val haptic = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
+    var menuExpanded by remember { mutableStateOf(false) }
 
     val outgoing = message.isOutgoing
     val shape = if (outgoing) {
@@ -105,10 +121,18 @@ fun MessageBubble(
             onReply = { onReply(message) },
             modifier = Modifier.widthIn(max = 336.dp),
         ) {
+            Box {
             Column(
                 modifier = Modifier
                     .clip(shape)
                     .background(bubbleColor)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuExpanded = true
+                        },
+                    )
                     .then(
                         if (highlighted) {
                             Modifier.border(1.5.dp, colors.accent, shape)
@@ -139,7 +163,15 @@ fun MessageBubble(
                 message.replyToId?.let { ReplyQuote(replyPreview) }
                 when (message.kind) {
                     MessageKind.IMAGE -> {
-                        ImageContent(message, status, onOpenMedia)
+                        ImageContent(
+                            message = message,
+                            status = status,
+                            onOpenMedia = onOpenMedia,
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menuExpanded = true
+                            },
+                        )
                         if (message.text.isNotBlank()) {
                             FormattedText(
                                 text = message.text,
@@ -159,6 +191,8 @@ fun MessageBubble(
                             status,
                             footerColor,
                             modifier = Modifier.align(Alignment.End),
+                            ttlAfterReadSec = message.ttlAfterReadSec,
+                            deleteAtMs = message.deleteAtMs,
                         )
                     }
                     MessageKind.FILE -> {
@@ -169,6 +203,8 @@ fun MessageBubble(
                             status,
                             footerColor,
                             modifier = Modifier.align(Alignment.End),
+                            ttlAfterReadSec = message.ttlAfterReadSec,
+                            deleteAtMs = message.deleteAtMs,
                         )
                     }
                     else -> if (message.text.isNotEmpty()) {
@@ -179,6 +215,8 @@ fun MessageBubble(
                             timestampMs = message.timestampMs,
                             outgoing = outgoing,
                             status = status,
+                            ttlAfterReadSec = message.ttlAfterReadSec,
+                            deleteAtMs = message.deleteAtMs,
                         )
                     } else {
                         FooterRow(
@@ -187,9 +225,43 @@ fun MessageBubble(
                             status,
                             footerColor,
                             modifier = Modifier.align(Alignment.End),
+                            ttlAfterReadSec = message.ttlAfterReadSec,
+                            deleteAtMs = message.deleteAtMs,
                         )
                     }
                 }
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = colors.surface,
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Ответить", color = colors.text) },
+                    onClick = {
+                        menuExpanded = false
+                        onReply(message)
+                    },
+                )
+                if (message.text.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Копировать", color = colors.text) },
+                        onClick = {
+                            menuExpanded = false
+                            clipboard.setText(AnnotatedString(message.text))
+                        },
+                    )
+                }
+                if (outgoing) {
+                    DropdownMenuItem(
+                        text = { Text("Удалить у всех", color = colors.danger) },
+                        onClick = {
+                            menuExpanded = false
+                            onRevokeForEveryone(message)
+                        },
+                    )
+                }
+            }
             }
         }
         if (!outgoing) Spacer(Modifier.width(44.dp))
@@ -252,8 +324,14 @@ private fun ReplyQuote(replyPreview: Message?) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ImageContent(message: Message, status: MessageStatus, onOpenMedia: (Message) -> Unit) {
+private fun ImageContent(
+    message: Message,
+    status: MessageStatus,
+    onOpenMedia: (Message) -> Unit,
+    onLongClick: () -> Unit,
+) {
     val media = message.media ?: return
     val view = LocalView.current
     val shape = RoundedCornerShape(14.dp)
@@ -282,10 +360,15 @@ private fun ImageContent(message: Message, status: MessageStatus, onOpenMedia: (
             .fillMaxWidth()
             .height(targetHeight)
             .clip(shape)
-            .clickable(enabled = exists) {
-                Haptics.click(view)
-                onOpenMedia(message)
-            },
+            .combinedClickable(
+                onClick = {
+                    if (exists) {
+                        Haptics.click(view)
+                        onOpenMedia(message)
+                    }
+                },
+                onLongClick = onLongClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (exists && path != null) {
@@ -324,6 +407,11 @@ private fun ImageContent(message: Message, status: MessageStatus, onOpenMedia: (
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            EphemeralCountdown(
+                ttlAfterReadSec = message.ttlAfterReadSec,
+                deleteAtMs = message.deleteAtMs,
+                tint = Color.White.copy(alpha = 0.9f),
+            )
             Text(formatClock(message.timestampMs), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
             if (message.isOutgoing) {
                 DeliveryTicks(

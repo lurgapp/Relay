@@ -7,6 +7,8 @@ use zeroize::Zeroizing;
 use crate::crypto::{self, is_sealed_blob, open_with_kek, seal_with_kek};
 use crate::error::{RelayError, Result};
 
+mod backup_export;
+mod backup_restore;
 mod chats;
 mod contacts;
 mod groups;

@@ -186,6 +186,7 @@ impl RelayEngine {
     }
 
     pub fn drain_events(&self) -> EngineEvents {
+        let _ = self.purge_expired_messages();
         std::mem::take(&mut *self.event_queue.lock())
     }
 

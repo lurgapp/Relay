@@ -13,6 +13,9 @@ import dev.relay.mesh.core.MessageStatus
 import dev.relay.mesh.core.Message
 import dev.relay.mesh.core.RelayStats
 import dev.relay.mesh.data.RelayRepository
+import dev.relay.mesh.data.markMessagesRead
+import dev.relay.mesh.data.revokeMessageForEveryone
+import dev.relay.mesh.data.setChatAutoDelete
 import dev.relay.mesh.transport.MeshPeer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -134,6 +137,7 @@ class ChatViewModel(
     val error: StateFlow<String?> = _error.asStateFlow()
     private val _replyTo = MutableStateFlow<Message?>(null)
     val replyTo: StateFlow<Message?> = _replyTo.asStateFlow()
+    private val markedReadIds = HashSet<String>()
 
     init {
         viewModelScope.launch {
@@ -145,6 +149,21 @@ class ChatViewModel(
             repository.events.collect { event ->
                 if (event.messages.any { it.chatId == chatId }) {
                     repository.markChatRead(chatId)
+                }
+            }
+        }
+        viewModelScope.launch {
+            messages.collect { list ->
+                val toMark = list
+                    .filter {
+                        !it.isOutgoing &&
+                            it.ttlAfterReadSec != null &&
+                            it.deleteAtMs == null &&
+                            markedReadIds.add(it.id)
+                    }
+                    .map { it.id }
+                if (toMark.isNotEmpty()) {
+                    runCatching { repository.markMessagesRead(chatId, toMark) }
                 }
             }
         }
@@ -199,6 +218,20 @@ class ChatViewModel(
             runCatching { repository.rotateGroupKeys(chatId) }
                 .onSuccess { onRotated() }
                 .onFailure { _error.value = it.message ?: "Не удалось обновить ключи группы" }
+        }
+    }
+
+    fun setAutoDelete(seconds: UInt?) {
+        viewModelScope.launch {
+            runCatching { repository.setChatAutoDelete(chatId, seconds) }
+                .onFailure { _error.value = it.message ?: "Не удалось настроить автоудаление" }
+        }
+    }
+
+    fun revokeMessageForEveryone(messageId: String) {
+        viewModelScope.launch {
+            runCatching { repository.revokeMessageForEveryone(chatId, messageId) }
+                .onFailure { _error.value = it.message ?: "Не удалось удалить сообщение" }
         }
     }
 }

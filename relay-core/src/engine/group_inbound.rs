@@ -427,6 +427,21 @@ impl RelayEngine {
                 };
                 events.merge(self.publish_incoming(&sys)?);
             }
+            GroupMessageContent::ReadReceipt { message_ids } => {
+                self.handle_group_read_receipt(&group_id, &sender_id, &message_ids, events)?;
+            }
+            GroupMessageContent::SetAutoDelete { seconds } => {
+                self.handle_group_set_auto_delete(
+                    packet,
+                    message_id,
+                    timestamp_ms,
+                    &group_id,
+                    sender_id,
+                    sender_nick,
+                    seconds,
+                    events,
+                )?;
+            }
             _ => {}
         }
         Ok(())

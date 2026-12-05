@@ -132,6 +132,9 @@ impl RelayEngine {
             let mut pending = self.pending_frames.lock();
             for packet in stored {
                 let delete_after_pop = packet.kind == "ACK"
+                    || (packet.kind == "READ_RECEIPT" && packet.attempts >= 3)
+                    || (packet.kind == "SET_AUTO_DELETE" && packet.attempts >= 5)
+                    || (packet.kind == "REVOKE_MSG" && packet.attempts >= 5)
                     || (packet.kind == "BROADCAST" && packet.attempts >= 1)
                     || (packet.kind == "NOISE" && packet.attempts >= 3)
                     || (packet.kind == "DELETE_CHAT" && packet.attempts >= 5)

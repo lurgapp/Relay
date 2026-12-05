@@ -1,5 +1,8 @@
 package dev.relay.mesh.ui.screens.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,9 +22,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,9 +56,12 @@ internal fun ChatMessageList(
     onHideKeyboard: () -> Unit,
     onReply: (Message) -> Unit,
     onOpenMedia: (Message) -> Unit,
+    onRevokeForEveryone: (Message) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val scope = rememberCoroutineScope()
+    val collapsingIds = remember(chatId) { mutableStateMapOf<String, Boolean>() }
     var pendingScrollMessageId by remember(chatId, targetNonce) { mutableStateOf(targetMessageId) }
     var highlightedMessageId by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -99,14 +108,27 @@ internal fun ChatMessageList(
             ) {
                 item { DatePill() }
                 items(messages, key = { it.id }) { message ->
-                    LiveMessageBubble(
-                        message = message,
-                        showSender = chatKind != ChatKind.DIRECT && !message.isOutgoing,
-                        replyPreview = message.replyToId?.let { messagesById[it] },
-                        highlighted = message.id == highlightedMessageId,
-                        onReply = onReply,
-                        onOpenMedia = onOpenMedia,
-                    )
+                    val isCollapsing = collapsingIds[message.id] == true
+                    AnimatedVisibility(
+                        visible = !isCollapsing,
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        LiveMessageBubble(
+                            message = message,
+                            showSender = chatKind != ChatKind.DIRECT && !message.isOutgoing,
+                            replyPreview = message.replyToId?.let { messagesById[it] },
+                            highlighted = message.id == highlightedMessageId,
+                            onReply = onReply,
+                            onOpenMedia = onOpenMedia,
+                            onRevokeForEveryone = { target ->
+                                collapsingIds[target.id] = true
+                                scope.launch {
+                                    delay(260)
+                                    onRevokeForEveryone(target)
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -159,6 +181,7 @@ internal fun LiveMessageBubble(
     highlighted: Boolean,
     onReply: (Message) -> Unit,
     onOpenMedia: (Message) -> Unit,
+    onRevokeForEveryone: (Message) -> Unit,
 ) {
     val statuses by RelayRuntime.repository.statuses.collectAsStateWithLifecycle()
     val status = statuses[message.id] ?: message.status
@@ -170,5 +193,6 @@ internal fun LiveMessageBubble(
         onOpenMedia = onOpenMedia,
         replyPreview = replyPreview,
         highlighted = highlighted,
+        onRevokeForEveryone = onRevokeForEveryone,
     )
 }

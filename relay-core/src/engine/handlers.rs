@@ -48,6 +48,7 @@ impl RelayEngine {
         envelope: &Envelope,
         text: &str,
         reply_to: &Option<String>,
+        ttl_after_read_sec: Option<u32>,
         me: &Identity,
     ) -> Result<EngineEvents> {
         let contact = self.ensure_incoming_contact(packet, &envelope.sender_name)?;
@@ -72,7 +73,7 @@ impl RelayEngine {
             timestamp_ms: envelope.timestamp_ms,
             delivered_at_ms: None,
             packet_id: Some(packet.packet_id_hex()),
-            ttl_after_read_sec: None,
+            ttl_after_read_sec: ttl_after_read_sec.filter(|&s| s > 0),
             delete_at_ms: None,
         };
         let mut events = self.publish_incoming(&message)?;
@@ -108,6 +109,7 @@ impl RelayEngine {
         self.publish_incoming(&message)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn handle_media_manifest(
         &self,
         packet: &MeshPacket,
@@ -115,6 +117,7 @@ impl RelayEngine {
         manifest: &MediaManifest,
         caption: &str,
         reply_to: &Option<String>,
+        ttl_after_read_sec: Option<u32>,
         me: &Identity,
     ) -> Result<EngineEvents> {
         validate_manifest(manifest)?;
@@ -136,7 +139,7 @@ impl RelayEngine {
             timestamp_ms: envelope.timestamp_ms,
             delivered_at_ms: None,
             packet_id: Some(packet.packet_id_hex()),
-            ttl_after_read_sec: None,
+            ttl_after_read_sec: ttl_after_read_sec.filter(|&s| s > 0),
             delete_at_ms: None,
         };
         let inserted = self.db.insert_message(&message, Some(&manifest.media_id))?;

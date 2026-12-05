@@ -85,6 +85,7 @@ impl RelayEngine {
         };
         let message_id = new_message_id();
         let timestamp = now_ms();
+        let ttl_sec = self.db.chat_auto_delete(&chat_id)?;
         let outgoing = Message {
             id: message_id.clone(),
             chat_id: chat_id.clone(),
@@ -114,7 +115,7 @@ impl RelayEngine {
             timestamp_ms: timestamp,
             delivered_at_ms: None,
             packet_id: None,
-            ttl_after_read_sec: None,
+            ttl_after_read_sec: ttl_sec,
             delete_at_ms: None,
         };
         self.db.insert_message(&outgoing, Some(&media_id))?;
@@ -131,6 +132,7 @@ impl RelayEngine {
             chunk_size,
             total_chunks,
             timestamp,
+            ttl_sec,
             &manifest,
         )
     }
@@ -150,6 +152,7 @@ impl RelayEngine {
         chunk_size: u32,
         total_chunks: u32,
         timestamp: i64,
+        ttl_after_read_sec: Option<u32>,
         manifest: &MediaManifest,
     ) -> Result<Message> {
         let qr_group_info = if kind == ChatKind::Group {
@@ -195,6 +198,7 @@ impl RelayEngine {
                 message_id,
                 timestamp,
                 None,
+                ttl_after_read_sec,
                 GroupMessageContent::MediaManifest {
                     manifest: manifest.clone(),
                     caption: String::new(),
@@ -209,7 +213,7 @@ impl RelayEngine {
                     manifest: manifest.clone(),
                     caption: String::new(),
                     reply_to: None,
-                    ttl_after_read_sec: None,
+                    ttl_after_read_sec,
                 };
                 let id = self.queue_direct_envelope(
                     recipient,
@@ -302,6 +306,7 @@ impl RelayEngine {
                     key,
                     &format!("chunk:{media_id}:{index}"),
                     timestamp,
+                    None,
                     None,
                     GroupMessageContent::MediaChunk {
                         media_id: media_id.to_string(),

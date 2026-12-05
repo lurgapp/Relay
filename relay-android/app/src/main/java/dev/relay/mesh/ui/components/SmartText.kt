@@ -36,6 +36,8 @@ fun SmartTextWithMeta(
     timestampMs: Long,
     outgoing: Boolean,
     status: MessageStatus,
+    ttlAfterReadSec: UInt? = null,
+    deleteAtMs: Long? = null,
 ) {
     val colors = LocalRelayColors.current
     Layout(
@@ -56,6 +58,11 @@ fun SmartTextWithMeta(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                EphemeralCountdown(
+                    ttlAfterReadSec = ttlAfterReadSec,
+                    deleteAtMs = deleteAtMs,
+                    tint = footerColor,
+                )
                 Text(
                     text = formatClock(timestampMs),
                     color = footerColor,
@@ -111,6 +118,8 @@ fun FooterRow(
     status: MessageStatus,
     footerColor: Color,
     modifier: Modifier = Modifier,
+    ttlAfterReadSec: UInt? = null,
+    deleteAtMs: Long? = null,
 ) {
     val colors = LocalRelayColors.current
     Row(
@@ -118,6 +127,11 @@ fun FooterRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        EphemeralCountdown(
+            ttlAfterReadSec = ttlAfterReadSec,
+            deleteAtMs = deleteAtMs,
+            tint = footerColor,
+        )
         Text(
             text = formatClock(timestampMs),
             color = footerColor,

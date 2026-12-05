@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -92,6 +93,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(identity?.nickname.orEmpty()) }
     var showWipe by rememberSaveable { mutableStateOf(false) }
     var showRevocationDialog by rememberSaveable { mutableStateOf(false) }
+    var showBackupSheet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(identity?.nickname) {
         if (name.isBlank()) name = identity?.nickname.orEmpty()
@@ -280,6 +282,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SectionTitle("Хранилище и экстренный сброс")
                 SettingsGroup {
                     SettingsRow(
+                        title = "Резервная копия (.relaybackup)",
+                        subtitle = "Зашифрованный оффлайн-архив (Argon2id)",
+                        onClick = { Haptics.click(view); showBackupSheet = true },
+                    ) {
+                        Icon(Icons.Rounded.Backup, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                    }
+                    Divider()
+                    SettingsRow(
                         title = "Транзитный буфер mesh",
                         subtitle = "Чужие зашифрованные пакеты в очереди",
                         onClick = { Haptics.click(view); scope.launch { vm.clearRelayPool() } },
@@ -338,6 +348,15 @@ fun SettingsScreen(onBack: () -> Unit) {
             onConfirm = {
                 showWipe = false
                 vm.panicWipe { onBack() }
+            },
+        )
+    }
+
+    if (showBackupSheet) {
+        BackupBottomSheet(
+            onDismiss = { showBackupSheet = false },
+            onRestored = {
+                name = RelayRuntime.repository.identity.value?.nickname.orEmpty()
             },
         )
     }

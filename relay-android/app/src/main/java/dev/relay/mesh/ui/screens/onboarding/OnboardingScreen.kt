@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.relay.mesh.RelayRuntime
+import dev.relay.mesh.ui.screens.settings.OnboardingRestoreDialog
 import dev.relay.mesh.ui.theme.LocalRelayColors
 import dev.relay.mesh.ui.viewmodel.OnboardingViewModel
 import dev.relay.mesh.ui.viewmodel.RelayViewModelFactory
@@ -63,6 +65,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
     val busy by vm.busy.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }
+    var showRestoreDialog by rememberSaveable { mutableStateOf(false) }
 
     fun start() {
         focus.clearFocus()
@@ -165,28 +168,55 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 }
             }
 
-            androidx.compose.material3.Button(
-                onClick = ::start,
-                enabled = !busy && name.trim().isNotEmpty(),
-                shape = RoundedCornerShape(12.dp),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                    containerColor = colors.accent,
-                    contentColor = Color.White,
-                    disabledContainerColor = colors.line,
-                    disabledContentColor = colors.muted,
-                ),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White,
+                androidx.compose.material3.Button(
+                    onClick = ::start,
+                    enabled = !busy && name.trim().isNotEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = Color.White,
+                        disabledContainerColor = colors.line,
+                        disabledContentColor = colors.muted,
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                    } else {
+                        Text("Начать общение", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                TextButton(
+                    onClick = { Haptics.click(view); showRestoreDialog = true },
+                    enabled = !busy,
+                ) {
+                    Text(
+                        "Восстановить из .relaybackup",
+                        color = colors.accent,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
                     )
-                } else {
-                    Text("Начать общение", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
+    }
+
+    if (showRestoreDialog) {
+        OnboardingRestoreDialog(
+            onDismiss = { showRestoreDialog = false },
+            onRestored = {
+                showRestoreDialog = false
+                onDone()
+            },
+        )
     }
 }

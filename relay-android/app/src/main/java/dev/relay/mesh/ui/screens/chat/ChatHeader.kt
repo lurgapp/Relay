@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -51,6 +52,7 @@ import dev.relay.mesh.core.ChatSummary
 import dev.relay.mesh.core.Contact
 import dev.relay.mesh.ui.components.LocalPulseDot
 import dev.relay.mesh.ui.components.MeshAvatar
+import dev.relay.mesh.ui.components.formatAutoDeleteShort
 import dev.relay.mesh.ui.theme.LocalRelayColors
 import dev.relay.mesh.util.Haptics
 
@@ -61,6 +63,7 @@ internal fun ChatHeader(
     onBack: () -> Unit,
     onInfo: () -> Unit,
     onGroupQr: () -> Unit,
+    onAutoDelete: () -> Unit,
     onLeaveGroup: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -127,6 +130,31 @@ internal fun ChatHeader(
         } else {
             SecurityBadge(kind)
         }
+        formatAutoDeleteShort(chat?.autoDeleteSec)?.let { shortTimer ->
+            Row(
+                Modifier
+                    .padding(start = 6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(colors.accentSoft)
+                    .clickable { Haptics.click(view); onAutoDelete() }
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Timer,
+                    contentDescription = "Автоудаление",
+                    tint = colors.accent,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    shortTimer,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
         if (kind != ChatKind.BROADCAST) {
             Box {
                 IconButton(onClick = { Haptics.click(view); menuExpanded = true }) {
@@ -147,6 +175,13 @@ internal fun ChatHeader(
                         onClick = {
                             menuExpanded = false
                             onInfo()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Автоудаление сообщений", color = colors.text) },
+                        onClick = {
+                            menuExpanded = false
+                            onAutoDelete()
                         },
                     )
                     if (kind == ChatKind.GROUP) {

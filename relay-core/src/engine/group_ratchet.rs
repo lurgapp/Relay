@@ -29,6 +29,7 @@ impl RelayEngine {
             &msg_id,
             now_ms(),
             None,
+            None,
             GroupMessageContent::Presence,
             OUTBOX_PRIORITY_TEXT,
             Some(&msg_id),
@@ -96,6 +97,7 @@ impl RelayEngine {
                 &new_group_key,
                 &msg_id,
                 now_ms(),
+                None,
                 None,
                 GroupMessageContent::EpochRotate {
                     new_epoch,
@@ -225,6 +227,7 @@ impl RelayEngine {
         message_id: &str,
         timestamp_ms: i64,
         reply_to_id: Option<String>,
+        ttl_after_read_sec: Option<u32>,
         content: GroupMessageContent,
         priority: u8,
         outbox_message_id: Option<&str>,
@@ -258,7 +261,7 @@ impl RelayEngine {
             timestamp_ms,
             reply_to_id,
             content,
-            ttl_after_read_sec: None,
+            ttl_after_read_sec,
             signature: [0u8; 64],
         };
         let sign_bytes = env.signing_bytes()?;

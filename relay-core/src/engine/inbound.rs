@@ -26,7 +26,8 @@ impl RelayEngine {
             return Ok(self.db.group_key(&group_id)?.is_some());
         }
         if (packet.header.kind == WireKind::Broadcast
-            || packet.header.kind == WireKind::KeyRevocation)
+            || packet.header.kind == WireKind::KeyRevocation
+            || packet.header.kind == WireKind::RevokeMessage)
             && packet.header.recipient_tag == BROADCAST_TAG
         {
             return Ok(true);
@@ -160,21 +161,36 @@ impl RelayEngine {
                 }
                 self.handle_ack(&envelope.sender_id, ack_for_message_id)
             }
-            (EnvelopeBody::Text { text, reply_to, .. }, WireKind::Text) => {
+            (
+                EnvelopeBody::Text {
+                    text,
+                    reply_to,
+                    ttl_after_read_sec,
+                },
+                WireKind::Text,
+            ) => {
                 if text.len() > MAX_TEXT_BYTES {
                     return Err(RelayError::protocol("incoming text exceeds 16 KiB"));
                 }
-                self.handle_text(packet, envelope, text, reply_to, me)
+                self.handle_text(packet, envelope, text, reply_to, *ttl_after_read_sec, me)
             }
             (
                 EnvelopeBody::MediaManifest {
                     manifest,
                     caption,
                     reply_to,
-                    ..
+                    ttl_after_read_sec,
                 },
                 WireKind::MediaManifest,
-            ) => self.handle_media_manifest(packet, envelope, manifest, caption, reply_to, me),
+            ) => self.handle_media_manifest(
+                packet,
+                envelope,
+                manifest,
+                caption,
+                reply_to,
+                *ttl_after_read_sec,
+                me,
+            ),
             (
                 EnvelopeBody::MediaChunk {
                     media_id,
@@ -236,6 +252,12 @@ impl RelayEngine {
                 *chain_index,
                 chain_key,
             ),
+            (EnvelopeBody::ReadReceipt { message_ids }, WireKind::ReadReceipt) => {
+                self.handle_read_receipt(envelope, message_ids, me)
+            }
+            (EnvelopeBody::SetAutoDelete { chat_id, seconds }, WireKind::SetAutoDelete) => {
+                self.handle_set_auto_delete(packet, envelope, chat_id, *seconds, me)
+            }
             _ => Err(RelayError::protocol(
                 "envelope body does not match the packet kind",
             )),
@@ -342,6 +364,13 @@ impl RelayEngine {
             ));
             return Ok(events);
         }
+        if self
+            .db
+            .is_packet_revoked(&packet.header.packet_id, &packet.header.sender_ed25519)?
+        {
+            self.remember_seen(&packet.header.packet_id);
+            return Ok(events);
+        }
         if !addressed {
             if packet.ttl > 0 {
                 if let Err(error) = self.store_relay(&packet, packet.ttl.saturating_sub(1)) {
@@ -363,6 +392,24 @@ impl RelayEngine {
         me: &Identity,
         events: &mut EngineEvents,
     ) -> Result<()> {
+        if packet.header.kind == WireKind::RevokeMessage
+            && packet.header.recipient_tag == BROADCAST_TAG
+        {
+            match self.handle_revoke_message_packet(packet) {
+                Ok(mut revoked_events) => events.merge(std::mem::take(&mut revoked_events)),
+                Err(error) => {
+                    events.warn(error.to_string());
+                    return Ok(());
+                }
+            }
+            if packet.ttl > 0 {
+                if let Err(error) = self.store_relay(packet, packet.ttl.saturating_sub(1)) {
+                    events.warn(format!("could not relay RevokeMessage: {error}"));
+                }
+            }
+            return Ok(());
+        }
+
         let revocation_broadcast = packet.header.kind == WireKind::KeyRevocation
             && packet.header.recipient_tag == BROADCAST_TAG;
         let broadcast = (packet.header.kind == WireKind::Broadcast

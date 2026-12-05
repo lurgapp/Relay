@@ -14,8 +14,10 @@ use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{now_ms, EngineEvents};
 
+mod backup_ops;
 mod chats_ops;
 mod contacts_ops;
+mod ephemeral;
 mod group_inbound;
 mod group_ratchet;
 mod groups;
@@ -26,6 +28,7 @@ mod key_events;
 mod noise;
 mod outbound;
 mod radio_io;
+mod revoke;
 mod send;
 mod send_media;
 
@@ -125,6 +128,7 @@ pub struct RelayEngine {
     relay_enabled: AtomicBool,
     ack_enabled: AtomicBool,
     broadcast_visible: AtomicBool,
+    shutdown: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
 }
 
 #[uniffi::export]
@@ -169,8 +173,34 @@ impl RelayEngine {
             relay_enabled: AtomicBool::new(true),
             ack_enabled: AtomicBool::new(true),
             broadcast_visible: AtomicBool::new(true),
+            shutdown: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
         });
         engine.db.cleanup(now_ms(), SEEN_RETENTION_MS)?;
+        let _ = engine.purge_expired_messages();
+        let weak = Arc::downgrade(&engine);
+        let shutdown = Arc::clone(&engine.shutdown);
+        let _ = std::thread::Builder::new()
+            .name("relay-expiry-worker".into())
+            .spawn(move || {
+                let (lock, cvar) = &*shutdown;
+                let Ok(mut stopped) = lock.lock() else {
+                    return;
+                };
+                while !*stopped {
+                    let Ok((next_guard, _)) = cvar.wait_timeout(stopped, std::time::Duration::from_secs(5)) else {
+                        break;
+                    };
+                    stopped = next_guard;
+                    if *stopped {
+                        break;
+                    }
+                    if let Some(eng) = weak.upgrade() {
+                        let _ = eng.purge_expired_messages();
+                    } else {
+                        break;
+                    }
+                }
+            });
         Ok(engine)
     }
 
@@ -208,6 +238,16 @@ impl RelayEngine {
             .read()
             .clone()
             .ok_or(RelayError::IdentityMissing)
+    }
+}
+
+impl Drop for RelayEngine {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.shutdown;
+        if let Ok(mut stopped) = lock.lock() {
+            *stopped = true;
+            cvar.notify_all();
+        }
     }
 }
 

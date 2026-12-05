@@ -104,6 +104,11 @@ impl RelayEngine {
         }
         let message_id = new_message_id();
         let timestamp = now_ms();
+        let ttl_sec = if kind == ChatKind::Broadcast {
+            None
+        } else {
+            self.db.chat_auto_delete(&chat_id)?
+        };
         let outgoing = Message {
             id: message_id.clone(),
             chat_id: chat_id.clone(),
@@ -122,7 +127,7 @@ impl RelayEngine {
             timestamp_ms: timestamp,
             delivered_at_ms: None,
             packet_id: None,
-            ttl_after_read_sec: None,
+            ttl_after_read_sec: ttl_sec,
             delete_at_ms: None,
         };
         self.db.insert_message(&outgoing, None)?;
@@ -156,7 +161,7 @@ impl RelayEngine {
                 let body = EnvelopeBody::Text {
                     text: text.clone(),
                     reply_to: reply_to_id.clone(),
-                    ttl_after_read_sec: None,
+                    ttl_after_read_sec: ttl_sec,
                 };
                 self.queue_direct_envelope(
                     &contact,
@@ -182,6 +187,7 @@ impl RelayEngine {
                         &message_id,
                         timestamp,
                         reply_to_id.clone(),
+                        ttl_sec,
                         GroupMessageContent::Text { text: text.clone() },
                         OUTBOX_PRIORITY_TEXT,
                         Some(&message_id),
@@ -194,6 +200,7 @@ impl RelayEngine {
                         &text,
                         &reply_to_id,
                         timestamp,
+                        ttl_sec,
                     )?
                 }
             }
@@ -207,6 +214,7 @@ impl RelayEngine {
 }
 
 impl RelayEngine {
+    #[allow(clippy::too_many_arguments)]
     fn send_legacy_group_text(
         &self,
         me: &crate::identity::Identity,
@@ -215,6 +223,7 @@ impl RelayEngine {
         text: &str,
         reply_to_id: &Option<String>,
         timestamp: i64,
+        ttl_after_read_sec: Option<u32>,
     ) -> Result<[u8; 16]> {
         let (key, _) = self
             .db
@@ -229,7 +238,7 @@ impl RelayEngine {
             text: text.to_string(),
             reply_to: reply_to_id.clone(),
             timestamp_ms: timestamp,
-            ttl_after_read_sec: None,
+            ttl_after_read_sec,
         };
         let plaintext = bincode::serialize(&plain)?;
         let ciphertext = crypto::aead_encrypt(&key, &nonce, chat_id.as_bytes(), &plaintext)?;

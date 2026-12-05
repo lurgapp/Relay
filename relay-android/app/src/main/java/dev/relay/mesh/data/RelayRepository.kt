@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,7 +49,10 @@ class RelayRepository(private val context: Context) {
     private val initLock = Mutex()
 
     @Volatile
-    private var engine: RelayEngine? = null
+    internal var engine: RelayEngine? = null
+        private set
+
+    internal val backupMutex = Mutex()
 
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
@@ -112,10 +116,16 @@ class RelayRepository(private val context: Context) {
                 }
                 _ready.value = true
             }
+            while (true) {
+                delay(3_000)
+                if (_ready.value) {
+                    runCatching { collectEventsLocked() }
+                }
+            }
         }
     }
 
-    private suspend fun <T> onEngine(block: (RelayEngine) -> T): T = withContext(ffi) {
+    internal suspend fun <T> onEngine(block: (RelayEngine) -> T): T = withContext(ffi) {
         val current = engine ?: throw IllegalStateException("Relay core is still starting")
         block(current)
     }
@@ -236,7 +246,7 @@ class RelayRepository(private val context: Context) {
         withContext(ffi) { refreshChatsLocked() }
     }
 
-    private fun refreshChatsLocked() {
+    internal fun refreshChatsLocked() {
         val current = engine ?: return
         _chats.value = current.listChats()
         _stats.value = current.getStats()
@@ -305,7 +315,7 @@ class RelayRepository(private val context: Context) {
         collectEventsLocked()
     }
 
-    private suspend fun collectEventsLocked() {
+    internal suspend fun collectEventsLocked() {
         val events = onEngine { it.drainEvents() }
         applyEvents(events)
     }
@@ -331,9 +341,12 @@ class RelayRepository(private val context: Context) {
             }
             _messages.value = next
         }
+        if (events.revokedMessageIds.isNotEmpty()) {
+            removeMessagesLocally(events.revokedMessageIds)
+        }
         if (events.receipts.isNotEmpty()) applyReceipts(events.receipts)
         if (events.mediaProgress.isNotEmpty()) applyMediaProgress(events.mediaProgress)
-        if (events.messages.isNotEmpty() || events.receipts.isNotEmpty() || events.mediaProgress.isNotEmpty() || events.peers.isNotEmpty() || events.deletedChatIds.isNotEmpty() || events.migratedChats.isNotEmpty()) {
+        if (events.messages.isNotEmpty() || events.receipts.isNotEmpty() || events.mediaProgress.isNotEmpty() || events.peers.isNotEmpty() || events.deletedChatIds.isNotEmpty() || events.migratedChats.isNotEmpty() || events.revokedMessageIds.isNotEmpty()) {
             _contacts.value = onEngine { it.listContacts() }
             refreshChats()
         }
@@ -449,6 +462,25 @@ class RelayRepository(private val context: Context) {
         val contactsNow = onEngine { it.listContacts() }
         _contacts.value = contactsNow
         withContext(ffi) { refreshChatsLocked() }
+    }
+
+    internal fun removeMessagesLocally(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val idSet = ids.toSet()
+        _messages.value = _messages.value.mapValues { (_, list) ->
+            list.filterNot { it.id in idSet }
+        }
+        _statuses.value = _statuses.value.filterKeys { it !in idSet }
+    }
+
+    internal suspend fun resetAfterBackupImport(info: IdentityInfo) {
+        _identity.value = info
+        _messages.value = emptyMap()
+        _statuses.value = emptyMap()
+        withContext(ffi) {
+            _contacts.value = engine?.listContacts().orEmpty()
+            refreshChatsLocked()
+        }
     }
 
     fun clearError() {

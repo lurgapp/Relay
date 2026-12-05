@@ -796,6 +796,18 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -821,6 +833,8 @@ fun uniffi_relay_core_checksum_method_relayengine_delete_chat(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_drain_events(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_export_backup(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_export_group_qr(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_export_revocation_key(
@@ -835,7 +849,11 @@ fun uniffi_relay_core_checksum_method_relayengine_get_peer_reputations(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_get_stats(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_import_backup(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_init_identity(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_inspect_backup_header(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_inspect_qr_payload(
 ): Short
@@ -848,6 +866,8 @@ fun uniffi_relay_core_checksum_method_relayengine_list_chats(
 fun uniffi_relay_core_checksum_method_relayengine_list_contacts(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_mark_chat_read(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_mark_messages_read(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_on_bytes_received(
 ): Short
@@ -865,6 +885,8 @@ fun uniffi_relay_core_checksum_method_relayengine_regenerate_identity(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_revoke_identity_with_key(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_revoke_message_for_everyone(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_rotate_group_keys(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_rotate_identity(
@@ -880,6 +902,8 @@ fun uniffi_relay_core_checksum_method_relayengine_send_text_message(
 fun uniffi_relay_core_checksum_method_relayengine_set_ack_enabled(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_set_broadcast_visible(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_set_chat_auto_delete(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_set_relay_enabled(
 ): Short
@@ -956,6 +980,8 @@ fun uniffi_relay_core_fn_method_relayengine_delete_chat(`ptr`: Pointer,`chatId`:
 ): Unit
 fun uniffi_relay_core_fn_method_relayengine_drain_events(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_export_backup(`ptr`: Pointer,`destPath`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`includeHistory`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Long
 fun uniffi_relay_core_fn_method_relayengine_export_group_qr(`ptr`: Pointer,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_export_revocation_key(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -970,7 +996,11 @@ fun uniffi_relay_core_fn_method_relayengine_get_peer_reputations(`ptr`: Pointer,
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_get_stats(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_import_backup(`ptr`: Pointer,`srcPath`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_init_identity(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_inspect_backup_header(`ptr`: Pointer,`srcPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_inspect_qr_payload(`ptr`: Pointer,`qrPayload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -983,6 +1013,8 @@ fun uniffi_relay_core_fn_method_relayengine_list_chats(`ptr`: Pointer,uniffi_out
 fun uniffi_relay_core_fn_method_relayengine_list_contacts(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_mark_chat_read(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_relay_core_fn_method_relayengine_mark_messages_read(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`messageIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_relay_core_fn_method_relayengine_on_bytes_received(`ptr`: Pointer,`peerId`: RustBuffer.ByValue,`rawBytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1000,6 +1032,8 @@ fun uniffi_relay_core_fn_method_relayengine_regenerate_identity(`ptr`: Pointer,`
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_revoke_identity_with_key(`ptr`: Pointer,`revocationBundle`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_revoke_message_for_everyone(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`messageId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_rotate_group_keys(`ptr`: Pointer,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_relay_core_fn_method_relayengine_rotate_identity(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1015,6 +1049,8 @@ fun uniffi_relay_core_fn_method_relayengine_send_text_message(`ptr`: Pointer,`ch
 fun uniffi_relay_core_fn_method_relayengine_set_ack_enabled(`ptr`: Pointer,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_relay_core_fn_method_relayengine_set_broadcast_visible(`ptr`: Pointer,`visible`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_relay_core_fn_method_relayengine_set_chat_auto_delete(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`seconds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_relay_core_fn_method_relayengine_set_relay_enabled(`ptr`: Pointer,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1165,6 +1201,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_drain_events() != 40655.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_export_backup() != 41783.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_export_group_qr() != 17525.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1186,7 +1225,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_get_stats() != 53742.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_import_backup() != 21813.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_init_identity() != 9373.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_inspect_backup_header() != 59156.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_inspect_qr_payload() != 40468.toShort()) {
@@ -1205,6 +1250,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_mark_chat_read() != 13823.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_mark_messages_read() != 15922.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_on_bytes_received() != 1727.toShort()) {
@@ -1231,6 +1279,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_revoke_identity_with_key() != 23487.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_revoke_message_for_everyone() != 59775.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_rotate_group_keys() != 24581.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1253,6 +1304,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_set_broadcast_visible() != 11546.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_set_chat_auto_delete() != 6225.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_set_relay_enabled() != 25188.toShort()) {
@@ -1769,6 +1823,8 @@ public interface RelayEngineInterface {
     
     fun `drainEvents`(): EngineEvents
     
+    fun `exportBackup`(`destPath`: kotlin.String, `password`: kotlin.String, `includeHistory`: kotlin.Boolean): kotlin.ULong
+    
     fun `exportGroupQr`(`groupId`: kotlin.String): kotlin.String
     
     fun `exportRevocationKey`(): kotlin.String
@@ -1783,11 +1839,15 @@ public interface RelayEngineInterface {
     
     fun `getStats`(): RelayStats
     
+    fun `importBackup`(`srcPath`: kotlin.String, `password`: kotlin.String): IdentityInfo
+    
     /**
      * Idempotent bootstrap. Existing identities are never silently replaced:
      * deleting an identity would break every existing conversation.
      */
     fun `initIdentity`(`nickname`: kotlin.String): IdentityInfo
+    
+    fun `inspectBackupHeader`(`srcPath`: kotlin.String): BackupMetadata
     
     fun `inspectQrPayload`(`qrPayload`: kotlin.String): QrInspection
     
@@ -1804,6 +1864,8 @@ public interface RelayEngineInterface {
     fun `listContacts`(): List<Contact>
     
     fun `markChatRead`(`chatId`: kotlin.String)
+    
+    fun `markMessagesRead`(`chatId`: kotlin.String, `messageIds`: List<kotlin.String>)
     
     /**
      * Feed unframed or RF-framed bytes from BLE / Wi-Fi Direct. The method is
@@ -1848,6 +1910,8 @@ public interface RelayEngineInterface {
      */
     fun `revokeIdentityWithKey`(`revocationBundle`: kotlin.String, `reason`: kotlin.String): IdentityInfo
     
+    fun `revokeMessageForEveryone`(`chatId`: kotlin.String, `messageId`: kotlin.String)
+    
     fun `rotateGroupKeys`(`groupId`: kotlin.String)
     
     /**
@@ -1874,6 +1938,8 @@ public interface RelayEngineInterface {
     fun `setAckEnabled`(`enabled`: kotlin.Boolean)
     
     fun `setBroadcastVisible`(`visible`: kotlin.Boolean)
+    
+    fun `setChatAutoDelete`(`chatId`: kotlin.String, `seconds`: kotlin.UInt?)
     
     fun `setRelayEnabled`(`enabled`: kotlin.Boolean)
     
@@ -2053,6 +2119,19 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
+    @Throws(RelayException::class)override fun `exportBackup`(`destPath`: kotlin.String, `password`: kotlin.String, `includeHistory`: kotlin.Boolean): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_export_backup(
+        it, FfiConverterString.lower(`destPath`),FfiConverterString.lower(`password`),FfiConverterBoolean.lower(`includeHistory`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(RelayException::class)override fun `exportGroupQr`(`groupId`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
@@ -2144,6 +2223,19 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
+    @Throws(RelayException::class)override fun `importBackup`(`srcPath`: kotlin.String, `password`: kotlin.String): IdentityInfo {
+            return FfiConverterTypeIdentityInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_import_backup(
+        it, FfiConverterString.lower(`srcPath`),FfiConverterString.lower(`password`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     /**
      * Idempotent bootstrap. Existing identities are never silently replaced:
      * deleting an identity would break every existing conversation.
@@ -2154,6 +2246,19 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     uniffiRustCallWithError(RelayException) { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_init_identity(
         it, FfiConverterString.lower(`nickname`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(RelayException::class)override fun `inspectBackupHeader`(`srcPath`: kotlin.String): BackupMetadata {
+            return FfiConverterTypeBackupMetadata.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_inspect_backup_header(
+        it, FfiConverterString.lower(`srcPath`),_status)
 }
     }
     )
@@ -2235,6 +2340,18 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     uniffiRustCallWithError(RelayException) { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_mark_chat_read(
         it, FfiConverterString.lower(`chatId`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(RelayException::class)override fun `markMessagesRead`(`chatId`: kotlin.String, `messageIds`: List<kotlin.String>)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_mark_messages_read(
+        it, FfiConverterString.lower(`chatId`),FfiConverterSequenceString.lower(`messageIds`),_status)
 }
     }
     
@@ -2370,6 +2487,18 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
+    @Throws(RelayException::class)override fun `revokeMessageForEveryone`(`chatId`: kotlin.String, `messageId`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_revoke_message_for_everyone(
+        it, FfiConverterString.lower(`chatId`),FfiConverterString.lower(`messageId`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(RelayException::class)override fun `rotateGroupKeys`(`groupId`: kotlin.String)
         = 
     callWithPointer {
@@ -2472,6 +2601,18 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_set_broadcast_visible(
         it, FfiConverterBoolean.lower(`visible`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(RelayException::class)override fun `setChatAutoDelete`(`chatId`: kotlin.String, `seconds`: kotlin.UInt?)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_set_chat_auto_delete(
+        it, FfiConverterString.lower(`chatId`),FfiConverterOptionalUInt.lower(`seconds`),_status)
 }
     }
     

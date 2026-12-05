@@ -7,6 +7,7 @@ use crate::models::*;
 use super::*;
 use tempfile::TempDir;
 
+mod backup_and_ephemeral;
 mod groups;
 mod messaging;
 mod security;

@@ -91,6 +91,7 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     var showInfo by remember { mutableStateOf(false) }
     var showGroupQr by remember { mutableStateOf(false) }
+    var showAutoDelete by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Message?>(null) }
@@ -193,6 +194,7 @@ fun ChatScreen(
             },
             onInfo = { showInfo = true },
             onGroupQr = { showGroupQr = true },
+            onAutoDelete = { showAutoDelete = true },
             onLeaveGroup = { showLeaveConfirm = true },
             onDelete = { showDeleteConfirm = true },
         )
@@ -213,6 +215,7 @@ fun ChatScreen(
             onHideKeyboard = hideKeyboard,
             onReply = { vm.setReply(it); Haptics.tick(view) },
             onOpenMedia = { preview = it },
+            onRevokeForEveryone = { msg -> vm.revokeMessageForEveryone(msg.id) },
             modifier = Modifier.weight(1f),
         )
 
@@ -333,6 +336,17 @@ fun ChatScreen(
             groupId = chatId,
             groupName = chat?.title ?: "Группа",
             onDismiss = { showGroupQr = false },
+        )
+    }
+
+    if (showAutoDelete && chat?.kind != ChatKind.BROADCAST) {
+        AutoDeleteTimerDialog(
+            currentSeconds = chat?.autoDeleteSec,
+            onSelect = { sec ->
+                showAutoDelete = false
+                vm.setAutoDelete(sec)
+            },
+            onDismiss = { showAutoDelete = false },
         )
     }
 
