@@ -86,6 +86,8 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import dev.relay.mesh.RelayRuntime
+import dev.relay.mesh.core.QrContactStatus
+import dev.relay.mesh.core.QrInspection
 import dev.relay.mesh.ui.theme.LocalRelayColors
 import dev.relay.mesh.util.Haptics
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +109,7 @@ fun AddContactScreen(
     var received by remember { mutableStateOf(false) }
     var manualError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var pendingKeyChange by remember { mutableStateOf<Pair<String, QrInspection>?>(null) }
     var cameraGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
@@ -123,23 +126,47 @@ fun AddContactScreen(
         busy = true
         manualError = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (trimmed.startsWith("relay://group", ignoreCase = true)) {
-                        RelayRuntime.repository.joinGroupFromQr(trimmed).groupId
+            if (trimmed.startsWith("relay://group", ignoreCase = true)) {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { RelayRuntime.repository.joinGroupFromQr(trimmed).groupId }
+                }
+                result
+                    .onSuccess { chatId ->
+                        received = true
+                        Haptics.heavy(view)
+                        onContactAdded(chatId)
+                    }
+                    .onFailure { manualError = it.message ?: "Ключ группы не распознан" }
+                busy = false
+                return@launch
+            }
+
+            val inspectionResult = withContext(Dispatchers.IO) {
+                runCatching { RelayRuntime.repository.inspectQrPayload(trimmed) }
+            }
+            inspectionResult
+                .onSuccess { info ->
+                    if ((info.status == QrContactStatus.KEY_CHANGED || info.status == QrContactStatus.KEY_REVOKED) && info.oldUserId != null) {
+                        pendingKeyChange = trimmed to info
+                        busy = false
                     } else {
-                        RelayRuntime.repository.addContact(trimmed).directChatId
+                        val added = withContext(Dispatchers.IO) {
+                            runCatching { RelayRuntime.repository.addContact(trimmed).directChatId }
+                        }
+                        added
+                            .onSuccess { chatId ->
+                                received = true
+                                Haptics.heavy(view)
+                                onContactAdded(chatId)
+                            }
+                            .onFailure { manualError = it.message ?: "Ключ не распознан" }
+                        busy = false
                     }
                 }
-            }
-            result
-                .onSuccess { chatId ->
-                    received = true
-                    Haptics.heavy(view)
-                    onContactAdded(chatId)
+                .onFailure {
+                    manualError = it.message ?: "Ключ не распознан"
+                    busy = false
                 }
-                .onFailure { manualError = it.message ?: "Ключ не распознан" }
-            busy = false
         }
     }
 
@@ -224,6 +251,54 @@ fun AddContactScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             dark = true,
+        )
+    }
+
+    pendingKeyChange?.let { (qrString, info) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingKeyChange = null },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    if (info.status == QrContactStatus.KEY_REVOKED) "⚠️ Ключ был отозван!" else "⚠️ Ключ собеседника изменился",
+                    color = colors.danger,
+                )
+            },
+            text = {
+                Text(
+                    "${info.message}\n\nСтарый: ${info.oldFingerprint ?: "—"}\nНовый: ${info.newFingerprint}",
+                    color = colors.text,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val oldId = info.oldUserId ?: return@TextButton
+                        pendingKeyChange = null
+                        busy = true
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RelayRuntime.repository.verifyContactQr(oldId, qrString, true).directChatId
+                                }
+                            }
+                            res
+                                .onSuccess { chatId ->
+                                    received = true
+                                    Haptics.heavy(view)
+                                    onContactAdded(chatId)
+                                }
+                                .onFailure { manualError = it.message ?: "Не удалось обновить ключ" }
+                            busy = false
+                        }
+                    },
+                ) { Text("Подтвердить замену", color = colors.accent) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingKeyChange = null }) {
+                    Text("Отмена", color = colors.muted)
+                }
+            },
         )
     }
 }

@@ -193,6 +193,14 @@ class ChatViewModel(
                 .onFailure { _error.value = it.message ?: "Не удалось покинуть группу" }
         }
     }
+
+    fun rotateGroupKeys(onRotated: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { repository.rotateGroupKeys(chatId) }
+                .onSuccess { onRotated() }
+                .onFailure { _error.value = it.message ?: "Не удалось обновить ключи группы" }
+        }
+    }
 }
 
 class QrViewModel(private val repository: RelayRepository) : ViewModel() {

@@ -776,6 +776,26 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -803,15 +823,21 @@ fun uniffi_relay_core_checksum_method_relayengine_drain_events(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_export_group_qr(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_export_revocation_key(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_fingerprint(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_get_identity(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_get_messages(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_get_peer_reputations(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_get_stats(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_init_identity(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_inspect_qr_payload(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_join_group_from_qr(
 ): Short
@@ -829,11 +855,21 @@ fun uniffi_relay_core_checksum_method_relayengine_on_link_up(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_panic_wipe(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_pop_outbound_for_peers(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_pop_outbound_packets(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_qr_payload(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_regenerate_identity(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_revoke_identity_with_key(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_rotate_group_keys(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_rotate_identity(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_seal_session(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_send_media_message(
 ): Short
@@ -847,7 +883,11 @@ fun uniffi_relay_core_checksum_method_relayengine_set_broadcast_visible(
 ): Short
 fun uniffi_relay_core_checksum_method_relayengine_set_relay_enabled(
 ): Short
+fun uniffi_relay_core_checksum_method_relayengine_unlock_session(
+): Short
 fun uniffi_relay_core_checksum_method_relayengine_update_nickname(
+): Short
+fun uniffi_relay_core_checksum_method_relayengine_verify_contact_qr(
 ): Short
 fun uniffi_relay_core_checksum_constructor_relayengine_new(
 ): Short
@@ -904,7 +944,7 @@ internal interface UniffiLib : Library {
 ): Pointer
 fun uniffi_relay_core_fn_free_relayengine(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
-fun uniffi_relay_core_fn_constructor_relayengine_new(`dbPath`: RustBuffer.ByValue,`mediaDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_relay_core_fn_constructor_relayengine_new(`dbPath`: RustBuffer.ByValue,`mediaDir`: RustBuffer.ByValue,`masterKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
 fun uniffi_relay_core_fn_method_relayengine_add_contact_from_qr(`ptr`: Pointer,`qrPayload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -918,15 +958,21 @@ fun uniffi_relay_core_fn_method_relayengine_drain_events(`ptr`: Pointer,uniffi_o
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_export_group_qr(`ptr`: Pointer,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_export_revocation_key(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_fingerprint(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_get_identity(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_get_messages(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`limit`: Int,`beforeMs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_get_peer_reputations(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_get_stats(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_init_identity(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_inspect_qr_payload(`ptr`: Pointer,`qrPayload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_join_group_from_qr(`ptr`: Pointer,`qrPayload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -944,12 +990,22 @@ fun uniffi_relay_core_fn_method_relayengine_on_link_up(`ptr`: Pointer,`peerId`: 
 ): Unit
 fun uniffi_relay_core_fn_method_relayengine_panic_wipe(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_relay_core_fn_method_relayengine_pop_outbound_for_peers(`ptr`: Pointer,`maxMtu`: Int,`limit`: Int,`connectedPeers`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_pop_outbound_packets(`ptr`: Pointer,`maxMtu`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_qr_payload(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_regenerate_identity(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_revoke_identity_with_key(`ptr`: Pointer,`revocationBundle`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_rotate_group_keys(`ptr`: Pointer,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_relay_core_fn_method_relayengine_rotate_identity(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_seal_session(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_send_media_message(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mediaType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_relay_core_fn_method_relayengine_send_media_message_chunked(`ptr`: Pointer,`chatId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mediaType`: RustBuffer.ByValue,`chunkSize`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -962,7 +1018,11 @@ fun uniffi_relay_core_fn_method_relayengine_set_broadcast_visible(`ptr`: Pointer
 ): Unit
 fun uniffi_relay_core_fn_method_relayengine_set_relay_enabled(`ptr`: Pointer,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_relay_core_fn_method_relayengine_unlock_session(`ptr`: Pointer,`masterKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_relay_core_fn_method_relayengine_update_nickname(`ptr`: Pointer,`nickname`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_relay_core_fn_method_relayengine_verify_contact_qr(`ptr`: Pointer,`contactUserId`: RustBuffer.ByValue,`qrPayload`: RustBuffer.ByValue,`confirmKeyChange`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun ffi_relay_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1108,6 +1168,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_export_group_qr() != 17525.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_export_revocation_key() != 17156.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_fingerprint() != 22960.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1117,10 +1180,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_get_messages() != 22048.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_get_peer_reputations() != 49233.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_get_stats() != 53742.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_init_identity() != 9373.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_inspect_qr_payload() != 40468.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_join_group_from_qr() != 5247.toShort()) {
@@ -1138,7 +1207,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_mark_chat_read() != 13823.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_relay_core_checksum_method_relayengine_on_bytes_received() != 51209.toShort()) {
+    if (lib.uniffi_relay_core_checksum_method_relayengine_on_bytes_received() != 1727.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_on_link_up() != 47959.toShort()) {
@@ -1147,13 +1216,28 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_panic_wipe() != 15535.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_pop_outbound_for_peers() != 64114.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_pop_outbound_packets() != 41434.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_qr_payload() != 18434.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_relay_core_checksum_method_relayengine_regenerate_identity() != 47664.toShort()) {
+    if (lib.uniffi_relay_core_checksum_method_relayengine_regenerate_identity() != 49316.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_revoke_identity_with_key() != 23487.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_rotate_group_keys() != 24581.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_rotate_identity() != 58404.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_seal_session() != 50874.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_relay_core_checksum_method_relayengine_send_media_message() != 21153.toShort()) {
@@ -1174,10 +1258,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_relay_core_checksum_method_relayengine_set_relay_enabled() != 25188.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_relay_core_checksum_method_relayengine_unlock_session() != 49036.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_relay_core_checksum_method_relayengine_update_nickname() != 8292.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_relay_core_checksum_constructor_relayengine_new() != 20422.toShort()) {
+    if (lib.uniffi_relay_core_checksum_method_relayengine_verify_contact_qr() != 28050.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_relay_core_checksum_constructor_relayengine_new() != 38792.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1441,6 +1531,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 /**
  * @suppress
  */
+public object FfiConverterDouble: FfiConverter<Double, Double> {
+    override fun lift(value: Double): Double {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Double {
+        return buf.getDouble()
+    }
+
+    override fun lower(value: Double): Double {
+        return value
+    }
+
+    override fun allocationSize(value: Double) = 8UL
+
+    override fun write(value: Double, buf: ByteBuffer) {
+        buf.putDouble(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
     override fun lift(value: Byte): Boolean {
         return value.toInt() != 0
@@ -1658,11 +1771,15 @@ public interface RelayEngineInterface {
     
     fun `exportGroupQr`(`groupId`: kotlin.String): kotlin.String
     
+    fun `exportRevocationKey`(): kotlin.String
+    
     fun `fingerprint`(): kotlin.String
     
     fun `getIdentity`(): IdentityInfo?
     
     fun `getMessages`(`chatId`: kotlin.String, `limit`: kotlin.UInt, `beforeMs`: kotlin.Long?): List<Message>
+    
+    fun `getPeerReputations`(): List<PeerReputationInfo>
     
     fun `getStats`(): RelayStats
     
@@ -1671,6 +1788,8 @@ public interface RelayEngineInterface {
      * deleting an identity would break every existing conversation.
      */
     fun `initIdentity`(`nickname`: kotlin.String): IdentityInfo
+    
+    fun `inspectQrPayload`(`qrPayload`: kotlin.String): QrInspection
     
     fun `joinGroupFromQr`(`qrPayload`: kotlin.String): GroupInfo
     
@@ -1702,6 +1821,12 @@ public interface RelayEngineInterface {
     fun `panicWipe`()
     
     /**
+     * Pull outbound packets using K-disjoint Epidemic Spray (K = 3) and
+     * Peer Reputation scoring over `connected_peers`.
+     */
+    fun `popOutboundForPeers`(`maxMtu`: kotlin.UInt, `limit`: kotlin.UInt, `connectedPeers`: List<kotlin.String>): List<OutboundPacket>
+    
+    /**
      * Pull a prioritised, MTU-correct frame batch. Ordering is strictly:
      * ACK/control → text → media manifest → media chunks. Transit traffic is
      * appended after locally-originated traffic.
@@ -1710,7 +1835,31 @@ public interface RelayEngineInterface {
     
     fun `qrPayload`(): kotlin.String
     
+    /**
+     * Backwards-compatible entry point used by the quick Settings button:
+     * rotates keys instantaneously with Cross-Signing instead of breaking chats.
+     */
     fun `regenerateIdentity`(`nickname`: kotlin.String): IdentityInfo
+    
+    /**
+     * Emergency key revocation using an offline Revocation Key bundle.
+     * Generates a brand-new identity (or uses current), broadcasts a signed
+     * `KeyRevocationCert` across the mesh, and marks old keys compromised.
+     */
+    fun `revokeIdentityWithKey`(`revocationBundle`: kotlin.String, `reason`: kotlin.String): IdentityInfo
+    
+    fun `rotateGroupKeys`(`groupId`: kotlin.String)
+    
+    /**
+     * Fast one-tap key rotation with Cross-Signing (`KeyRotationCert`).
+     * Preserves all existing contacts, trust (`verified`), direct chats, and groups.
+     */
+    fun `rotateIdentity`(`nickname`: kotlin.String?): IdentityInfo
+    
+    /**
+     * Lock the active session, wiping decrypted keys and KEK from RAM.
+     */
+    fun `sealSession`()
     
     /**
      * Default media chunk size is BLE-friendly (4 KiB). The Wi-Fi Direct path
@@ -1728,7 +1877,14 @@ public interface RelayEngineInterface {
     
     fun `setRelayEnabled`(`enabled`: kotlin.Boolean)
     
+    /**
+     * Unlock the session with the hardware-backed 32-byte KEK.
+     */
+    fun `unlockSession`(`masterKey`: kotlin.ByteArray)
+    
     fun `updateNickname`(`nickname`: kotlin.String): IdentityInfo
+    
+    fun `verifyContactQr`(`contactUserId`: kotlin.String, `qrPayload`: kotlin.String, `confirmKeyChange`: kotlin.Boolean): Contact
     
     companion object
 }
@@ -1752,14 +1908,14 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
         this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
     }
     /**
-     * Open or create the encrypted-at-rest-capable SQLite store. The media
-     * directory is owned by the host app and must be private app storage.
+     * Open or create the encrypted-at-rest SQLite store protected by the
+     * 32-byte hardware-backed KEK from Android Keystore (StrongBox / TEE).
      */
-    constructor(`dbPath`: kotlin.String, `mediaDir`: kotlin.String) :
+    constructor(`dbPath`: kotlin.String, `mediaDir`: kotlin.String, `masterKey`: kotlin.ByteArray) :
         this(
     uniffiRustCallWithError(RelayException) { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_constructor_relayengine_new(
-        FfiConverterString.lower(`dbPath`),FfiConverterString.lower(`mediaDir`),_status)
+        FfiConverterString.lower(`dbPath`),FfiConverterString.lower(`mediaDir`),FfiConverterByteArray.lower(`masterKey`),_status)
 }
     )
 
@@ -1910,6 +2066,19 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
+    @Throws(RelayException::class)override fun `exportRevocationKey`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_export_revocation_key(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(RelayException::class)override fun `fingerprint`(): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
@@ -1949,6 +2118,19 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
+    @Throws(RelayException::class)override fun `getPeerReputations`(): List<PeerReputationInfo> {
+            return FfiConverterSequenceTypePeerReputationInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_get_peer_reputations(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(RelayException::class)override fun `getStats`(): RelayStats {
             return FfiConverterTypeRelayStats.lift(
     callWithPointer {
@@ -1972,6 +2154,19 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     uniffiRustCallWithError(RelayException) { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_init_identity(
         it, FfiConverterString.lower(`nickname`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(RelayException::class)override fun `inspectQrPayload`(`qrPayload`: kotlin.String): QrInspection {
+            return FfiConverterTypeQrInspection.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_inspect_qr_payload(
+        it, FfiConverterString.lower(`qrPayload`),_status)
 }
     }
     )
@@ -2093,6 +2288,23 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
 
     
     /**
+     * Pull outbound packets using K-disjoint Epidemic Spray (K = 3) and
+     * Peer Reputation scoring over `connected_peers`.
+     */
+    @Throws(RelayException::class)override fun `popOutboundForPeers`(`maxMtu`: kotlin.UInt, `limit`: kotlin.UInt, `connectedPeers`: List<kotlin.String>): List<OutboundPacket> {
+            return FfiConverterSequenceTypeOutboundPacket.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_pop_outbound_for_peers(
+        it, FfiConverterUInt.lower(`maxMtu`),FfiConverterUInt.lower(`limit`),FfiConverterSequenceString.lower(`connectedPeers`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Pull a prioritised, MTU-correct frame batch. Ordering is strictly:
      * ACK/control → text → media manifest → media chunks. Transit traffic is
      * appended after locally-originated traffic.
@@ -2123,6 +2335,10 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
+    /**
+     * Backwards-compatible entry point used by the quick Settings button:
+     * rotates keys instantaneously with Cross-Signing instead of breaking chats.
+     */
     @Throws(RelayException::class)override fun `regenerateIdentity`(`nickname`: kotlin.String): IdentityInfo {
             return FfiConverterTypeIdentityInfo.lift(
     callWithPointer {
@@ -2133,6 +2349,67 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Emergency key revocation using an offline Revocation Key bundle.
+     * Generates a brand-new identity (or uses current), broadcasts a signed
+     * `KeyRevocationCert` across the mesh, and marks old keys compromised.
+     */
+    @Throws(RelayException::class)override fun `revokeIdentityWithKey`(`revocationBundle`: kotlin.String, `reason`: kotlin.String): IdentityInfo {
+            return FfiConverterTypeIdentityInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_revoke_identity_with_key(
+        it, FfiConverterString.lower(`revocationBundle`),FfiConverterString.lower(`reason`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(RelayException::class)override fun `rotateGroupKeys`(`groupId`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_rotate_group_keys(
+        it, FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Fast one-tap key rotation with Cross-Signing (`KeyRotationCert`).
+     * Preserves all existing contacts, trust (`verified`), direct chats, and groups.
+     */
+    @Throws(RelayException::class)override fun `rotateIdentity`(`nickname`: kotlin.String?): IdentityInfo {
+            return FfiConverterTypeIdentityInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_rotate_identity(
+        it, FfiConverterOptionalString.lower(`nickname`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Lock the active session, wiping decrypted keys and KEK from RAM.
+     */override fun `sealSession`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_seal_session(
+        it, _status)
+}
+    }
+    
     
 
     
@@ -2212,12 +2489,40 @@ open class RelayEngine: Disposable, AutoCloseable, RelayEngineInterface
     
 
     
+    /**
+     * Unlock the session with the hardware-backed 32-byte KEK.
+     */
+    @Throws(RelayException::class)override fun `unlockSession`(`masterKey`: kotlin.ByteArray)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_unlock_session(
+        it, FfiConverterByteArray.lower(`masterKey`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(RelayException::class)override fun `updateNickname`(`nickname`: kotlin.String): IdentityInfo {
             return FfiConverterTypeIdentityInfo.lift(
     callWithPointer {
     uniffiRustCallWithError(RelayException) { _status ->
     UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_update_nickname(
         it, FfiConverterString.lower(`nickname`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(RelayException::class)override fun `verifyContactQr`(`contactUserId`: kotlin.String, `qrPayload`: kotlin.String, `confirmKeyChange`: kotlin.Boolean): Contact {
+            return FfiConverterTypeContact.lift(
+    callWithPointer {
+    uniffiRustCallWithError(RelayException) { _status ->
+    UniffiLib.INSTANCE.uniffi_relay_core_fn_method_relayengine_verify_contact_qr(
+        it, FfiConverterString.lower(`contactUserId`),FfiConverterString.lower(`qrPayload`),FfiConverterBoolean.lower(`confirmKeyChange`),_status)
 }
     }
     )
@@ -2257,6 +2562,38 @@ public object FfiConverterTypeRelayEngine: FfiConverter<RelayEngine, Pointer> {
         // The Rust code always expects pointers written as 8 bytes,
         // and will fail to compile if they don't fit.
         buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
+
+data class ChatMigration (
+    val `oldChatId`: kotlin.String, 
+    val `newChatId`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatMigration: FfiConverterRustBuffer<ChatMigration> {
+    override fun read(buf: ByteBuffer): ChatMigration {
+        return ChatMigration(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatMigration) = (
+            FfiConverterString.allocationSize(value.`oldChatId`) +
+            FfiConverterString.allocationSize(value.`newChatId`)
+    )
+
+    override fun write(value: ChatMigration, buf: ByteBuffer) {
+            FfiConverterString.write(value.`oldChatId`, buf)
+            FfiConverterString.write(value.`newChatId`, buf)
     }
 }
 
@@ -2332,8 +2669,12 @@ data class Contact (
     val `userId`: kotlin.String, 
     val `ed25519PublicKey`: kotlin.ByteArray, 
     val `x25519PublicKey`: kotlin.ByteArray, 
+    val `revocationPublicKey`: kotlin.ByteArray?, 
     val `directChatId`: kotlin.String, 
     val `verified`: kotlin.Boolean, 
+    val `keyChangedWarning`: kotlin.Boolean, 
+    val `revoked`: kotlin.Boolean, 
+    val `rotationSeq`: kotlin.ULong, 
     val `addedAtMs`: kotlin.Long, 
     val `lastSeenMs`: kotlin.Long?
 ) {
@@ -2352,8 +2693,12 @@ public object FfiConverterTypeContact: FfiConverterRustBuffer<Contact> {
             FfiConverterString.read(buf),
             FfiConverterByteArray.read(buf),
             FfiConverterByteArray.read(buf),
+            FfiConverterOptionalByteArray.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterOptionalLong.read(buf),
         )
@@ -2365,8 +2710,12 @@ public object FfiConverterTypeContact: FfiConverterRustBuffer<Contact> {
             FfiConverterString.allocationSize(value.`userId`) +
             FfiConverterByteArray.allocationSize(value.`ed25519PublicKey`) +
             FfiConverterByteArray.allocationSize(value.`x25519PublicKey`) +
+            FfiConverterOptionalByteArray.allocationSize(value.`revocationPublicKey`) +
             FfiConverterString.allocationSize(value.`directChatId`) +
             FfiConverterBoolean.allocationSize(value.`verified`) +
+            FfiConverterBoolean.allocationSize(value.`keyChangedWarning`) +
+            FfiConverterBoolean.allocationSize(value.`revoked`) +
+            FfiConverterULong.allocationSize(value.`rotationSeq`) +
             FfiConverterLong.allocationSize(value.`addedAtMs`) +
             FfiConverterOptionalLong.allocationSize(value.`lastSeenMs`)
     )
@@ -2377,8 +2726,12 @@ public object FfiConverterTypeContact: FfiConverterRustBuffer<Contact> {
             FfiConverterString.write(value.`userId`, buf)
             FfiConverterByteArray.write(value.`ed25519PublicKey`, buf)
             FfiConverterByteArray.write(value.`x25519PublicKey`, buf)
+            FfiConverterOptionalByteArray.write(value.`revocationPublicKey`, buf)
             FfiConverterString.write(value.`directChatId`, buf)
             FfiConverterBoolean.write(value.`verified`, buf)
+            FfiConverterBoolean.write(value.`keyChangedWarning`, buf)
+            FfiConverterBoolean.write(value.`revoked`, buf)
+            FfiConverterULong.write(value.`rotationSeq`, buf)
             FfiConverterLong.write(value.`addedAtMs`, buf)
             FfiConverterOptionalLong.write(value.`lastSeenMs`, buf)
     }
@@ -2432,6 +2785,7 @@ data class EngineEvents (
     val `mediaProgress`: List<MediaProgress>, 
     val `peers`: List<PeerObservation>, 
     val `deletedChatIds`: List<kotlin.String>, 
+    val `migratedChats`: List<ChatMigration>, 
     val `warnings`: List<kotlin.String>
 ) {
     
@@ -2449,6 +2803,7 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceTypeMediaProgress.read(buf),
             FfiConverterSequenceTypePeerObservation.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceTypeChatMigration.read(buf),
             FfiConverterSequenceString.read(buf),
         )
     }
@@ -2459,6 +2814,7 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceTypeMediaProgress.allocationSize(value.`mediaProgress`) +
             FfiConverterSequenceTypePeerObservation.allocationSize(value.`peers`) +
             FfiConverterSequenceString.allocationSize(value.`deletedChatIds`) +
+            FfiConverterSequenceTypeChatMigration.allocationSize(value.`migratedChats`) +
             FfiConverterSequenceString.allocationSize(value.`warnings`)
     )
 
@@ -2468,6 +2824,7 @@ public object FfiConverterTypeEngineEvents: FfiConverterRustBuffer<EngineEvents>
             FfiConverterSequenceTypeMediaProgress.write(value.`mediaProgress`, buf)
             FfiConverterSequenceTypePeerObservation.write(value.`peers`, buf)
             FfiConverterSequenceString.write(value.`deletedChatIds`, buf)
+            FfiConverterSequenceTypeChatMigration.write(value.`migratedChats`, buf)
             FfiConverterSequenceString.write(value.`warnings`, buf)
     }
 }
@@ -2519,6 +2876,8 @@ data class IdentityInfo (
     val `nickname`: kotlin.String, 
     val `ed25519PublicKey`: kotlin.ByteArray, 
     val `x25519PublicKey`: kotlin.ByteArray, 
+    val `revocationPublicKey`: kotlin.ByteArray, 
+    val `rotationSeq`: kotlin.ULong, 
     val `qrPayload`: kotlin.String, 
     val `createdAtMs`: kotlin.Long
 ) {
@@ -2536,6 +2895,8 @@ public object FfiConverterTypeIdentityInfo: FfiConverterRustBuffer<IdentityInfo>
             FfiConverterString.read(buf),
             FfiConverterByteArray.read(buf),
             FfiConverterByteArray.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterULong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
         )
@@ -2546,6 +2907,8 @@ public object FfiConverterTypeIdentityInfo: FfiConverterRustBuffer<IdentityInfo>
             FfiConverterString.allocationSize(value.`nickname`) +
             FfiConverterByteArray.allocationSize(value.`ed25519PublicKey`) +
             FfiConverterByteArray.allocationSize(value.`x25519PublicKey`) +
+            FfiConverterByteArray.allocationSize(value.`revocationPublicKey`) +
+            FfiConverterULong.allocationSize(value.`rotationSeq`) +
             FfiConverterString.allocationSize(value.`qrPayload`) +
             FfiConverterLong.allocationSize(value.`createdAtMs`)
     )
@@ -2555,6 +2918,8 @@ public object FfiConverterTypeIdentityInfo: FfiConverterRustBuffer<IdentityInfo>
             FfiConverterString.write(value.`nickname`, buf)
             FfiConverterByteArray.write(value.`ed25519PublicKey`, buf)
             FfiConverterByteArray.write(value.`x25519PublicKey`, buf)
+            FfiConverterByteArray.write(value.`revocationPublicKey`, buf)
+            FfiConverterULong.write(value.`rotationSeq`, buf)
             FfiConverterString.write(value.`qrPayload`, buf)
             FfiConverterLong.write(value.`createdAtMs`, buf)
     }
@@ -2770,7 +3135,9 @@ data class OutboundPacket (
     val `priority`: kotlin.UByte, 
     val `frameIndex`: kotlin.UInt, 
     val `frameTotal`: kotlin.UInt, 
-    val `createdAtMs`: kotlin.Long
+    val `createdAtMs`: kotlin.Long, 
+    val `targetPeers`: List<kotlin.String>, 
+    val `jitterDelayMs`: kotlin.UInt
 ) {
     
     companion object
@@ -2790,6 +3157,8 @@ public object FfiConverterTypeOutboundPacket: FfiConverterRustBuffer<OutboundPac
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -2801,7 +3170,9 @@ public object FfiConverterTypeOutboundPacket: FfiConverterRustBuffer<OutboundPac
             FfiConverterUByte.allocationSize(value.`priority`) +
             FfiConverterUInt.allocationSize(value.`frameIndex`) +
             FfiConverterUInt.allocationSize(value.`frameTotal`) +
-            FfiConverterLong.allocationSize(value.`createdAtMs`)
+            FfiConverterLong.allocationSize(value.`createdAtMs`) +
+            FfiConverterSequenceString.allocationSize(value.`targetPeers`) +
+            FfiConverterUInt.allocationSize(value.`jitterDelayMs`)
     )
 
     override fun write(value: OutboundPacket, buf: ByteBuffer) {
@@ -2813,6 +3184,8 @@ public object FfiConverterTypeOutboundPacket: FfiConverterRustBuffer<OutboundPac
             FfiConverterUInt.write(value.`frameIndex`, buf)
             FfiConverterUInt.write(value.`frameTotal`, buf)
             FfiConverterLong.write(value.`createdAtMs`, buf)
+            FfiConverterSequenceString.write(value.`targetPeers`, buf)
+            FfiConverterUInt.write(value.`jitterDelayMs`, buf)
     }
 }
 
@@ -2858,6 +3231,102 @@ public object FfiConverterTypePeerObservation: FfiConverterRustBuffer<PeerObserv
 
 
 
+data class PeerReputationInfo (
+    val `peerId`: kotlin.String, 
+    val `score`: kotlin.Double, 
+    val `forwardedCount`: kotlin.ULong, 
+    val `ackedCount`: kotlin.ULong, 
+    val `dropCount`: kotlin.ULong
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePeerReputationInfo: FfiConverterRustBuffer<PeerReputationInfo> {
+    override fun read(buf: ByteBuffer): PeerReputationInfo {
+        return PeerReputationInfo(
+            FfiConverterString.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PeerReputationInfo) = (
+            FfiConverterString.allocationSize(value.`peerId`) +
+            FfiConverterDouble.allocationSize(value.`score`) +
+            FfiConverterULong.allocationSize(value.`forwardedCount`) +
+            FfiConverterULong.allocationSize(value.`ackedCount`) +
+            FfiConverterULong.allocationSize(value.`dropCount`)
+    )
+
+    override fun write(value: PeerReputationInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`peerId`, buf)
+            FfiConverterDouble.write(value.`score`, buf)
+            FfiConverterULong.write(value.`forwardedCount`, buf)
+            FfiConverterULong.write(value.`ackedCount`, buf)
+            FfiConverterULong.write(value.`dropCount`, buf)
+    }
+}
+
+
+
+data class QrInspection (
+    val `status`: QrContactStatus, 
+    val `nickname`: kotlin.String, 
+    val `newUserId`: kotlin.String, 
+    val `oldUserId`: kotlin.String?, 
+    val `oldFingerprint`: kotlin.String?, 
+    val `newFingerprint`: kotlin.String, 
+    val `message`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQrInspection: FfiConverterRustBuffer<QrInspection> {
+    override fun read(buf: ByteBuffer): QrInspection {
+        return QrInspection(
+            FfiConverterTypeQrContactStatus.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: QrInspection) = (
+            FfiConverterTypeQrContactStatus.allocationSize(value.`status`) +
+            FfiConverterString.allocationSize(value.`nickname`) +
+            FfiConverterString.allocationSize(value.`newUserId`) +
+            FfiConverterOptionalString.allocationSize(value.`oldUserId`) +
+            FfiConverterOptionalString.allocationSize(value.`oldFingerprint`) +
+            FfiConverterString.allocationSize(value.`newFingerprint`) +
+            FfiConverterString.allocationSize(value.`message`)
+    )
+
+    override fun write(value: QrInspection, buf: ByteBuffer) {
+            FfiConverterTypeQrContactStatus.write(value.`status`, buf)
+            FfiConverterString.write(value.`nickname`, buf)
+            FfiConverterString.write(value.`newUserId`, buf)
+            FfiConverterOptionalString.write(value.`oldUserId`, buf)
+            FfiConverterOptionalString.write(value.`oldFingerprint`, buf)
+            FfiConverterString.write(value.`newFingerprint`, buf)
+            FfiConverterString.write(value.`message`, buf)
+    }
+}
+
+
+
 data class RelayStats (
     val `userId`: kotlin.String?, 
     val `outboxPackets`: kotlin.ULong, 
@@ -2868,7 +3337,8 @@ data class RelayStats (
     val `messages`: kotlin.ULong, 
     val `activeSessions`: kotlin.UInt, 
     val `seenPackets`: kotlin.ULong, 
-    val `powDifficultyBits`: kotlin.UInt
+    val `powDifficultyBits`: kotlin.UInt, 
+    val `transitPowDifficultyBits`: kotlin.UInt
 ) {
     
     companion object
@@ -2890,6 +3360,7 @@ public object FfiConverterTypeRelayStats: FfiConverterRustBuffer<RelayStats> {
             FfiConverterUInt.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -2903,7 +3374,8 @@ public object FfiConverterTypeRelayStats: FfiConverterRustBuffer<RelayStats> {
             FfiConverterULong.allocationSize(value.`messages`) +
             FfiConverterUInt.allocationSize(value.`activeSessions`) +
             FfiConverterULong.allocationSize(value.`seenPackets`) +
-            FfiConverterUInt.allocationSize(value.`powDifficultyBits`)
+            FfiConverterUInt.allocationSize(value.`powDifficultyBits`) +
+            FfiConverterUInt.allocationSize(value.`transitPowDifficultyBits`)
     )
 
     override fun write(value: RelayStats, buf: ByteBuffer) {
@@ -2917,6 +3389,7 @@ public object FfiConverterTypeRelayStats: FfiConverterRustBuffer<RelayStats> {
             FfiConverterUInt.write(value.`activeSessions`, buf)
             FfiConverterULong.write(value.`seenPackets`, buf)
             FfiConverterUInt.write(value.`powDifficultyBits`, buf)
+            FfiConverterUInt.write(value.`transitPowDifficultyBits`, buf)
     }
 }
 
@@ -3058,6 +3531,39 @@ public object FfiConverterTypeMessageStatus: FfiConverterRustBuffer<MessageStatu
     override fun allocationSize(value: MessageStatus) = 4UL
 
     override fun write(value: MessageStatus, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class QrContactStatus {
+    
+    NEW_CONTACT,
+    MATCHES_VERIFIED,
+    NEEDS_VERIFICATION,
+    KEY_CHANGED,
+    KEY_REVOKED;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQrContactStatus: FfiConverterRustBuffer<QrContactStatus> {
+    override fun read(buf: ByteBuffer) = try {
+        QrContactStatus.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: QrContactStatus) = 4UL
+
+    override fun write(value: QrContactStatus, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -3386,6 +3892,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteArray?> {
+    override fun read(buf: ByteBuffer): kotlin.ByteArray? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterByteArray.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ByteArray?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterByteArray.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ByteArray?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterByteArray.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeIdentityInfo: FfiConverterRustBuffer<IdentityInfo?> {
     override fun read(buf: ByteBuffer): IdentityInfo? {
         if (buf.get().toInt() == 0) {
@@ -3468,6 +4006,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeChatMigration: FfiConverterRustBuffer<List<ChatMigration>> {
+    override fun read(buf: ByteBuffer): List<ChatMigration> {
+        val len = buf.getInt()
+        return List<ChatMigration>(len) {
+            FfiConverterTypeChatMigration.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatMigration>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatMigration.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatMigration>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatMigration.write(it, buf)
         }
     }
 }
@@ -3664,6 +4230,34 @@ public object FfiConverterSequenceTypePeerObservation: FfiConverterRustBuffer<Li
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePeerObservation.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePeerReputationInfo: FfiConverterRustBuffer<List<PeerReputationInfo>> {
+    override fun read(buf: ByteBuffer): List<PeerReputationInfo> {
+        val len = buf.getInt()
+        return List<PeerReputationInfo>(len) {
+            FfiConverterTypePeerReputationInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PeerReputationInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePeerReputationInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PeerReputationInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePeerReputationInfo.write(it, buf)
         }
     }
 }

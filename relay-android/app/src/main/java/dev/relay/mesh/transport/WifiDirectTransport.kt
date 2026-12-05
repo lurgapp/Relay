@@ -125,6 +125,8 @@ class WifiDirectTransport(
         _running.value = false
     }
 
+    fun connectedPeerIds(): List<String> = sockets.keys.map { "wifi:$it" }
+
     override suspend fun send(frames: List<OutboundPacket>) {
         if (frames.isEmpty() || sockets.isEmpty()) return
         withContextIo {
@@ -132,8 +134,10 @@ class WifiDirectTransport(
                 for (frame in frames) {
                     val bytes = frame.bytes
                     if (bytes.size > MAX_WIRE_FRAME) continue
+                    val targets = frame.targetPeers.toSet()
                     val stale = mutableListOf<String>()
                     for ((key, output) in outgoing) {
+                        if (targets.isNotEmpty() && "wifi:$key" !in targets) continue
                         try {
                             output.writeInt(bytes.size)
                             output.write(bytes)

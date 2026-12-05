@@ -150,7 +150,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Ключи Ed25519 и X25519 генерируются локально",
+                        text = "Ключи Ed25519 / X25519 защищены Android Keystore",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.muted,
                     )

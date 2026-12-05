@@ -51,8 +51,8 @@
           </div>
           <p class="release-line">
             <span>Android 8.0+</span><span class="dot">·</span>
-            <span id="version">1.4.0</span><span class="dot">·</span>
-            <span id="size">26 МБ</span><span class="dot">·</span>
+            <span id="version">1.5.0</span><span class="dot">·</span>
+            <span id="size">26.5 МБ</span><span class="dot">·</span>
             <button class="sha" id="sha-copy" type="button" title="Скопировать SHA-256"><span id="sha">SHA-256</span></button>
           </p>
         </div>
@@ -159,7 +159,9 @@
             <li>60/120 FPS без FFI на UI-потоке</li>
             <li>Foreground service для эфира в фоне</li>
             <li>Локальные push-уведомления в стиле Telegram (MessagingStyle, цветные аватары, Direct Reply из шторки и переход к сообщению)</li>
-            <li>Приватные офлайн-группы по QR-коду (TTL 5, фото, голосовые, Reply, выход и автоудаление пустой группы)</li>
+            <li>Приватные офлайн-группы по QR-коду с Forward Secrecy (Symmetric Hash Ratchet на <code>BLAKE3_KDF</code>, TTL 5, смена эпохи, выход и автоудаление пустой группы)</li>
+            <li>Аппаратная защита ключей в Android Keystore / StrongBox, затирание RAM (<code>zeroize</code>), cross-signing ротация ключей и оффлайн-ключ экстренного отзыва</li>
+            <li>ISO/IEC 7816-4 padding (256–65536 Б), случайный джиттер 50–400 мс, адаптивный PoW 14–20 бит и K=3 spray по репутации соседей</li>
             <li>Swipe-to-reply, hold-to-record и Telegram-свайп вправо по экрану чата для возврата к списку</li>
             <li>Свайп вниз по чату или полю ввода скрывает клавиатуру, не мешая прокрутке</li>
             <li>Inline-форматирование **жирный** *курсив* `моно` ||спойлер|| в системном меню выделения</li>
@@ -190,19 +192,19 @@
           <article class="tech">
             <p class="tech-kicker">Ядро</p>
             <h3>relay-core</h3>
-            <p>Rust · Ed25519 · X25519 · Noise_XX · ChaCha20-Poly1305 · SQLite · bincode</p>
+            <p>Rust · Ed25519 · X25519 · Noise_XX · Hash Ratchet · ChaCha20-Poly1305 · zeroize · SQLite</p>
             <span class="tech-meta">Подключается к Android через Mozilla UniFFI</span>
           </article>
           <article class="tech">
             <p class="tech-kicker">Клиент</p>
             <h3>relay-android</h3>
-            <p>Kotlin · Jetpack Compose · Material 3 · BLE GATT · Wi-Fi Direct · CameraX · ML Kit</p>
+            <p>Kotlin · Jetpack Compose · Material 3 · StrongBox Keystore · BLE GATT · Wi-Fi Direct · CameraX</p>
             <span class="tech-meta">Фоновый foreground service и нативный установщик обновлений</span>
           </article>
           <article class="tech">
             <p class="tech-kicker">Сеть</p>
             <h3>Без координатора</h3>
-            <p>Gossip-ретрансляция · Bloom-фильтр · Hashcash PoW · TTL · квота relay pool</p>
+            <p>K-disjoint spray · peer reputation · adaptive BLAKE3 PoW · ISO 7816-4 padding · random jitter</p>
             <span class="tech-meta">Ни одного центрального сервера или аккаунта</span>
           </article>
         </div>
@@ -218,10 +220,10 @@
           <p class="fine">Проект не проходил независимый аудит. Это рабочая база для локальной связи, а не замена Signal.</p>
         </div>
         <div class="security-list">
-          <div><span>01</span><p><strong>Одноразовый routing tag</strong> на каждый пакет. Наблюдатель не видит получателя в заголовке.</p></div>
-          <div><span>02</span><p><strong>Подписи Ed25519</strong> и проверка совпадения ключа с отправителем до расшифровки.</p></div>
-          <div><span>03</span><p><strong>Noise_XX</strong> для личных чатов и <strong>ChaCha20-Poly1305 + Ed25519</strong> для приватных групп (транзитные узлы не видят ни текста, ни состава).</p></div>
-          <div><span>04</span><p><strong>Осознанная граница:</strong> «Локальный эфир» публичен, а БД и ключи не обёрнуты в Keystore.</p></div>
+          <div><span>01</span><p><strong>Аппаратный StrongBox / TEE + zeroize.</strong> Мастер-ключ KEK в Android Keystore шифрует секреты в SQLite; ключи в RAM обёрнуты сессионным ключом и затираются сразу после использования.</p></div>
+          <div><span>02</span><p><strong>Cross-Signing ротация и Revocation Key.</strong> Быстрая смена ключей в 1 нажатие с сертификатом преемственности <code>Ed25519_old → Ed25519_new</code>, экстренный ключ отзыва и ручная QR-проверка.</p></div>
+          <div><span>03</span><p><strong>Noise_XX и Symmetric Hash Ratchet.</strong> Forward Secrecy как для личных чатов, так и для приватных групп (<code>BLAKE3_KDF</code> для каждого сообщения).</p></div>
+          <div><span>04</span><p><strong>Анти-метаданные и анти-DoS.</strong> Одноразовый <code>routing tag</code>, ISO 7816-4 padding, джиттер 50–400 мс, адаптивный PoW 14–20 бит, rate limiter и K-disjoint spray по репутации узлов.</p></div>
         </div>
       </div>
     </section>
@@ -241,7 +243,7 @@
           </div>
         </div>
         <dl class="download-meta">
-          <div><dt>Версия</dt><dd id="download-version">1.4.0</dd></div>
+          <div><dt>Версия</dt><dd id="download-version">1.5.0</dd></div>
           <div><dt>Файл</dt><dd id="download-file">relay-latest.apk</dd></div>
           <div><dt>Размер</dt><dd id="download-size">—</dd></div>
           <div><dt>SHA-256</dt><dd class="mono" id="download-sha">—</dd></div>

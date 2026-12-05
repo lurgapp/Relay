@@ -200,6 +200,15 @@ private fun MainNavigation(
         targetNonce = target.nonce
         MessageNotifications.clearChat(context, target.chatId)
     }
+    LaunchedEffect(Unit) {
+        RelayRuntime.repository.events.collect { events ->
+            val current = activeChatId ?: return@collect
+            val migrated = events.migratedChats.firstOrNull { it.oldChatId == current }
+            if (migrated != null) {
+                activeChatId = migrated.newChatId
+            }
+        }
+    }
     NavHost(
         navController = nav,
         startDestination = "chats",

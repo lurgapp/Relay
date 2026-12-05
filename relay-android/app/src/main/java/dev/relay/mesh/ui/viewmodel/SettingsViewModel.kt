@@ -31,6 +31,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val notifications: StateFlow<Boolean> = _notifications.asStateFlow()
     private val _fingerprint = MutableStateFlow("")
     val fingerprint: StateFlow<String> = _fingerprint.asStateFlow()
+    private val _revocationBundle = MutableStateFlow<String?>(null)
+    val revocationBundle: StateFlow<String?> = _revocationBundle.asStateFlow()
+    private val _securityBackend = MutableStateFlow(RelayRuntime.repository.hardwareSecurityBackend())
+    val securityBackend: StateFlow<String> = _securityBackend.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -108,12 +112,35 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (_busy.value) return
         viewModelScope.launch {
             _busy.value = true
-            runCatching { RelayRuntime.repository.regenerateIdentity(nickname) }
+            runCatching { RelayRuntime.repository.rotateIdentity(nickname) }
                 .onSuccess {
                     _fingerprint.value = runCatching { RelayRuntime.repository.fingerprint() }.getOrDefault("")
-                    _message.value = "Создана новая пара Ed25519 / X25519"
+                    _message.value = "Ключи обновлены · сертификат Cross-Signing отправлен в чаты"
                 }
-                .onFailure { _message.value = it.message ?: "Не удалось перегенерировать ключи" }
+                .onFailure { _message.value = it.message ?: "Не удалось обновить ключи" }
+            _busy.value = false
+        }
+    }
+
+    fun loadRevocationKey() {
+        viewModelScope.launch {
+            runCatching { RelayRuntime.repository.exportRevocationKey() }
+                .onSuccess { _revocationBundle.value = it }
+                .onFailure { _message.value = it.message ?: "Ключ отзыва недоступен" }
+        }
+    }
+
+    fun revokeWithOfflineKey(bundle: String, reason: String, onDone: () -> Unit = {}) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching { RelayRuntime.repository.revokeIdentityWithKey(bundle, reason) }
+                .onSuccess {
+                    _fingerprint.value = runCatching { RelayRuntime.repository.fingerprint() }.getOrDefault("")
+                    _message.value = "Старый ключ отозван, создана новая пара Ed25519 / X25519"
+                    onDone()
+                }
+                .onFailure { _message.value = it.message ?: "Не удалось выполнить отзыв ключа" }
             _busy.value = false
         }
     }

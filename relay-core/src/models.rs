@@ -83,6 +83,8 @@ pub struct IdentityInfo {
     pub nickname: String,
     pub ed25519_public_key: Vec<u8>,
     pub x25519_public_key: Vec<u8>,
+    pub revocation_public_key: Vec<u8>,
+    pub rotation_seq: u64,
     pub qr_payload: String,
     pub created_at_ms: i64,
 }
@@ -94,10 +96,49 @@ pub struct Contact {
     pub user_id: String,
     pub ed25519_public_key: Vec<u8>,
     pub x25519_public_key: Vec<u8>,
+    pub revocation_public_key: Option<Vec<u8>>,
     pub direct_chat_id: String,
     pub verified: bool,
+    pub key_changed_warning: bool,
+    pub revoked: bool,
+    pub rotation_seq: u64,
     pub added_at_ms: i64,
     pub last_seen_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum QrContactStatus {
+    NewContact,
+    MatchesVerified,
+    NeedsVerification,
+    KeyChanged,
+    KeyRevoked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QrInspection {
+    pub status: QrContactStatus,
+    pub nickname: String,
+    pub new_user_id: String,
+    pub old_user_id: Option<String>,
+    pub old_fingerprint: Option<String>,
+    pub new_fingerprint: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatMigration {
+    pub old_chat_id: String,
+    pub new_chat_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PeerReputationInfo {
+    pub peer_id: String,
+    pub score: f64,
+    pub forwarded_count: u64,
+    pub acked_count: u64,
+    pub drop_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -167,6 +208,8 @@ pub struct OutboundPacket {
     pub frame_index: u32,
     pub frame_total: u32,
     pub created_at_ms: i64,
+    pub target_peers: Vec<String>,
+    pub jitter_delay_ms: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -201,6 +244,7 @@ pub struct EngineEvents {
     pub media_progress: Vec<MediaProgress>,
     pub peers: Vec<PeerObservation>,
     pub deleted_chat_ids: Vec<String>,
+    pub migrated_chats: Vec<ChatMigration>,
     pub warnings: Vec<String>,
 }
 
@@ -211,6 +255,7 @@ impl EngineEvents {
         self.media_progress.append(&mut other.media_progress);
         self.peers.append(&mut other.peers);
         self.deleted_chat_ids.append(&mut other.deleted_chat_ids);
+        self.migrated_chats.append(&mut other.migrated_chats);
         self.warnings.append(&mut other.warnings);
     }
 
@@ -231,6 +276,7 @@ pub struct RelayStats {
     pub active_sessions: u32,
     pub seen_packets: u64,
     pub pow_difficulty_bits: u32,
+    pub transit_pow_difficulty_bits: u32,
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +296,8 @@ pub enum WireKind {
     GroupText = 7,
     GroupMessage = 8,
     DeleteChat = 9,
+    KeyRotation = 10,
+    KeyRevocation = 11,
 }
 
 pub type MeshPacketType = WireKind;
@@ -257,7 +305,11 @@ pub type MeshPacketType = WireKind;
 impl WireKind {
     pub fn priority(self) -> u8 {
         match self {
-            Self::Ack | Self::NoiseHandshake | Self::DeleteChat => OUTBOX_PRIORITY_ACK,
+            Self::Ack
+            | Self::NoiseHandshake
+            | Self::DeleteChat
+            | Self::KeyRotation
+            | Self::KeyRevocation => OUTBOX_PRIORITY_ACK,
             Self::Text | Self::Broadcast | Self::GroupText | Self::SenderKey | Self::GroupMessage => {
                 OUTBOX_PRIORITY_TEXT
             }
@@ -278,6 +330,8 @@ impl WireKind {
             Self::GroupText => "GROUP_TEXT",
             Self::GroupMessage => "GROUP_MESSAGE",
             Self::DeleteChat => "DELETE_CHAT",
+            Self::KeyRotation => "KEY_ROTATION",
+            Self::KeyRevocation => "KEY_REVOCATION",
         }
     }
 }
@@ -508,6 +562,136 @@ pub enum EnvelopeBody {
     DeleteChat {
         chat_id: String,
     },
+    KeyRotation {
+        cert: KeyRotationCert,
+        chain: Vec<KeyRotationCert>,
+    },
+    KeyRevocation {
+        cert: KeyRevocationCert,
+    },
+    GroupSenderChain {
+        chat_id: String,
+        epoch: u64,
+        chain_index: u32,
+        chain_key: [u8; 32],
+    },
+}
+
+/// Cross-signing certificate proving continuity from `old_ed25519` to `new_ed25519`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyRotationCert {
+    pub version: u8,
+    pub old_ed25519: [u8; 32],
+    pub new_ed25519: [u8; 32],
+    pub new_x25519: [u8; 32],
+    pub nickname: String,
+    pub rotated_at_ms: i64,
+    pub seq: u64,
+    #[serde(with = "sig64_serde")]
+    pub sig_by_old: [u8; 64],
+    #[serde(with = "sig64_serde")]
+    pub sig_by_new: [u8; 64],
+}
+
+impl KeyRotationCert {
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
+        #[derive(Serialize)]
+        struct Canonical<'a> {
+            domain: &'static str,
+            version: u8,
+            old_ed25519: &'a [u8; 32],
+            new_ed25519: &'a [u8; 32],
+            new_x25519: &'a [u8; 32],
+            nickname: &'a str,
+            rotated_at_ms: i64,
+            seq: u64,
+        }
+        Ok(bincode::serialize(&Canonical {
+            domain: "relay-key-rotation-v1",
+            version: self.version,
+            old_ed25519: &self.old_ed25519,
+            new_ed25519: &self.new_ed25519,
+            new_x25519: &self.new_x25519,
+            nickname: &self.nickname,
+            rotated_at_ms: self.rotated_at_ms,
+            seq: self.seq,
+        })?)
+    }
+}
+
+/// Emergency revocation certificate signed by the offline Revocation Key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyRevocationCert {
+    pub version: u8,
+    pub revoked_ed25519: [u8; 32],
+    pub revocation_public: [u8; 32],
+    pub replacement_ed25519: Option<[u8; 32]>,
+    pub replacement_x25519: Option<[u8; 32]>,
+    pub revoked_at_ms: i64,
+    pub reason: String,
+    #[serde(with = "sig64_serde")]
+    pub sig_by_revocation: [u8; 64],
+}
+
+impl KeyRevocationCert {
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
+        #[derive(Serialize)]
+        struct Canonical<'a> {
+            domain: &'static str,
+            version: u8,
+            revoked_ed25519: &'a [u8; 32],
+            revocation_public: &'a [u8; 32],
+            replacement_ed25519: &'a Option<[u8; 32]>,
+            replacement_x25519: &'a Option<[u8; 32]>,
+            revoked_at_ms: i64,
+            reason: &'a str,
+        }
+        Ok(bincode::serialize(&Canonical {
+            domain: "relay-key-revocation-v1",
+            version: self.version,
+            revoked_ed25519: &self.revoked_ed25519,
+            revocation_public: &self.revocation_public,
+            replacement_ed25519: &self.replacement_ed25519,
+            replacement_x25519: &self.replacement_x25519,
+            revoked_at_ms: self.revoked_at_ms,
+            reason: &self.reason,
+        })?)
+    }
+}
+
+/// Per-member ephemeral ECDH encrypted Sender ChainKey wrap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WrappedChainKey {
+    pub recipient_tag: [u8; 16],
+    pub nonce: [u8; 12],
+    pub ciphertext: Vec<u8>,
+}
+
+/// Forward-secret Sender Keys wire container for `WireKind::GroupMessage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupCipherPayload {
+    pub version: u8,
+    pub epoch: u64,
+    pub chain_index: u32,
+    pub ephemeral_x25519: [u8; 32],
+    pub member_wraps: Vec<WrappedChainKey>,
+    pub qr_bootstrap_wrap: Option<Vec<u8>>,
+    pub ciphertext: Vec<u8>,
+}
+
+impl GroupCipherPayload {
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        Ok(bincode::serialize(self)?)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let p: Self = bincode::deserialize(bytes)
+            .map_err(|_| RelayError::protocol("malformed group cipher payload"))?;
+        if p.version != 2 {
+            return Err(RelayError::protocol("unsupported group cipher version"));
+        }
+        Ok(p)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -553,6 +737,16 @@ pub enum GroupMessageContent {
     Presence,
     MemberLeft,
     GroupDeleted,
+    KeyRotation {
+        cert: KeyRotationCert,
+    },
+    KeyRevocation {
+        cert: KeyRevocationCert,
+    },
+    EpochRotate {
+        new_epoch: u64,
+        reason: String,
+    },
 }
 
 impl GroupMessageEnvelope {

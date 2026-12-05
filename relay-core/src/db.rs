@@ -1,16 +1,19 @@
 use std::path::Path;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use zeroize::Zeroizing;
 
+use crate::crypto::{self, is_sealed_blob, open_with_kek, seal_with_kek};
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;
 use crate::models::{
-    now_ms, ChatKind, ChatSummary, Contact, GroupInfo, MediaInfo, MediaManifest, MediaType,
-    Message, MessageKind, MessageStatus, BROADCAST_CHAT_ID,
+    now_ms, ChatKind, ChatSummary, Contact, GroupInfo, KeyRotationCert, MediaInfo, MediaManifest,
+    MediaType, Message, MessageKind, MessageStatus, PeerReputationInfo, BROADCAST_CHAT_ID,
 };
 
 pub const RELAY_POOL_QUOTA_BYTES: u64 = 150 * 1024 * 1024;
+const MAX_SKIPPED_KEYS_PER_CHAIN: usize = 256;
 
 #[derive(Debug, Clone)]
 pub struct StoredPacket {
@@ -21,6 +24,8 @@ pub struct StoredPacket {
     pub priority: u8,
     pub message_id: Option<String>,
     pub attempts: u32,
+    #[allow(dead_code)]
+    pub last_sent_at_ms: Option<i64>,
     pub created_at_ms: i64,
 }
 
@@ -34,10 +39,11 @@ pub struct StoredRelayPacket {
 
 pub struct Database {
     conn: Mutex<Connection>,
+    kek: RwLock<Option<Zeroizing<[u8; 32]>>>,
 }
 
 impl Database {
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open_with_kek(path: &Path, kek: [u8; 32]) -> Result<Self> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
@@ -47,8 +53,10 @@ impl Database {
         Self::configure(&conn)?;
         let db = Self {
             conn: Mutex::new(conn),
+            kek: RwLock::new(Some(Zeroizing::new(kek))),
         };
         db.migrate()?;
+        db.migrate_plaintext_secrets_to_kek()?;
         Ok(db)
     }
 
@@ -58,9 +66,43 @@ impl Database {
         Self::configure(&conn)?;
         let db = Self {
             conn: Mutex::new(conn),
+            kek: RwLock::new(Some(crypto::secure_random_zeroizing::<32>())),
         };
         db.migrate()?;
         Ok(db)
+    }
+
+    pub fn lock_kek(&self) {
+        *self.kek.write() = None;
+    }
+
+    pub fn unlock_kek(&self, kek: [u8; 32]) {
+        *self.kek.write() = Some(Zeroizing::new(kek));
+    }
+
+    fn require_kek(&self) -> Result<Zeroizing<[u8; 32]>> {
+        self.kek
+            .read()
+            .as_ref()
+            .map(|k| Zeroizing::new(**k))
+            .ok_or_else(|| RelayError::crypto("hardware master key session is locked"))
+    }
+
+    fn seal_secret(&self, aad: &[u8], secret: &[u8]) -> Result<Vec<u8>> {
+        let kek = self.require_kek()?;
+        seal_with_kek(&kek, aad, secret)
+    }
+
+    fn open_secret(&self, aad: &[u8], stored: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+        if is_sealed_blob(stored) {
+            let kek = self.require_kek()?;
+            open_with_kek(&kek, aad, stored)
+        } else if stored.len() == 32 {
+            // Legacy plaintext secret row: accept so migration can re-seal it.
+            Ok(Zeroizing::new(stored.to_vec()))
+        } else {
+            Err(RelayError::storage("stored key blob is malformed"))
+        }
     }
 
     fn configure(conn: &Connection) -> Result<()> {
@@ -91,7 +133,15 @@ impl Database {
                 ed_secret BLOB NOT NULL,
                 x_secret BLOB NOT NULL,
                 ed_public BLOB NOT NULL,
-                x_public BLOB NOT NULL
+                x_public BLOB NOT NULL,
+                revocation_secret BLOB,
+                revocation_public BLOB,
+                rotation_seq INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS key_rotation_history (
+                seq INTEGER PRIMARY KEY,
+                cert_bytes BLOB NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS contacts (
@@ -100,8 +150,12 @@ impl Database {
                 user_id TEXT NOT NULL UNIQUE,
                 ed_public BLOB NOT NULL,
                 x_public BLOB NOT NULL,
+                revocation_public BLOB,
                 direct_chat_id TEXT NOT NULL,
                 verified INTEGER NOT NULL DEFAULT 0,
+                key_changed_warning INTEGER NOT NULL DEFAULT 0,
+                revoked INTEGER NOT NULL DEFAULT 0,
+                rotation_seq INTEGER NOT NULL DEFAULT 0,
                 added_at_ms INTEGER NOT NULL,
                 last_seen_ms INTEGER
             );
@@ -210,7 +264,38 @@ impl Database {
             );
             CREATE INDEX IF NOT EXISTS idx_seen_time ON seen_packets(seen_at_ms);
 
-            PRAGMA user_version = 1;
+            CREATE TABLE IF NOT EXISTS group_sender_chains (
+                chat_id TEXT NOT NULL,
+                sender_id TEXT NOT NULL,
+                epoch INTEGER NOT NULL,
+                chain_index INTEGER NOT NULL,
+                chain_key BLOB NOT NULL,
+                updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (chat_id, sender_id, epoch),
+                FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS group_skipped_keys (
+                chat_id TEXT NOT NULL,
+                sender_id TEXT NOT NULL,
+                epoch INTEGER NOT NULL,
+                msg_index INTEGER NOT NULL,
+                message_key BLOB NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (chat_id, sender_id, epoch, msg_index),
+                FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS peer_reputation (
+                peer_id TEXT PRIMARY KEY,
+                score REAL NOT NULL DEFAULT 0.6,
+                forwarded_count INTEGER NOT NULL DEFAULT 0,
+                acked_count INTEGER NOT NULL DEFAULT 0,
+                drop_count INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL
+            );
+
+            PRAGMA user_version = 2;
             "#,
         )?;
         conn.execute(
@@ -219,26 +304,93 @@ impl Database {
              VALUES (?1, 'broadcast', 'Локальный эфир (Рядом)', 2, ?2, 0, '', 0)",
             params![BROADCAST_CHAT_ID, now_ms()],
         )?;
-        let has_last_seen: bool = {
-            let mut stmt = conn.prepare("PRAGMA table_info(chat_members)")?;
+        Self::ensure_column(&conn, "chat_members", "last_seen_ms", "INTEGER")?;
+        Self::ensure_column(&conn, "chats", "creator_id", "TEXT")?;
+        Self::ensure_column(&conn, "identity", "revocation_secret", "BLOB")?;
+        Self::ensure_column(&conn, "identity", "revocation_public", "BLOB")?;
+        Self::ensure_column(&conn, "identity", "rotation_seq", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::ensure_column(&conn, "contacts", "revocation_public", "BLOB")?;
+        Self::ensure_column(&conn, "contacts", "key_changed_warning", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::ensure_column(&conn, "contacts", "revoked", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::ensure_column(&conn, "contacts", "rotation_seq", "INTEGER NOT NULL DEFAULT 0")?;
+        Ok(())
+    }
+
+    fn ensure_column(conn: &Connection, table: &str, column: &str, col_def: &str) -> Result<()> {
+        let has_col: bool = {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
             let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
-            let found = cols.filter_map(|r| r.ok()).any(|c| c == "last_seen_ms");
+            let found = cols.filter_map(|r| r.ok()).any(|c| c == column);
             found
         };
-        if !has_last_seen {
+        if !has_col {
             conn.execute(
-                "ALTER TABLE chat_members ADD COLUMN last_seen_ms INTEGER",
+                &format!("ALTER TABLE {table} ADD COLUMN {column} {col_def}"),
                 [],
             )?;
         }
-        let has_creator_id: bool = {
-            let mut stmt = conn.prepare("PRAGMA table_info(chats)")?;
-            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
-            let found = cols.filter_map(|r| r.ok()).any(|c| c == "creator_id");
-            found
-        };
-        if !has_creator_id {
-            conn.execute("ALTER TABLE chats ADD COLUMN creator_id TEXT", [])?;
+        Ok(())
+    }
+
+    fn migrate_plaintext_secrets_to_kek(&self) -> Result<()> {
+        // Re-seal any legacy unencrypted identity keys on open, and provision
+        // a hardware-sealed Revocation Key if upgrading from a pre-1.4.0 DB.
+        if let Some(identity) = self.load_identity()? {
+            let conn = self.conn.lock();
+            let row: Option<(Vec<u8>, Vec<u8>, Option<Vec<u8>>)> = conn
+                .query_row(
+                    "SELECT ed_secret, x_secret, revocation_secret FROM identity WHERE id=1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            drop(conn);
+            if let Some((ed, x, rev)) = row {
+                let needs_rev = rev.is_none() || identity.revocation_public() == [0u8; 32];
+                if !is_sealed_blob(&ed) || !is_sealed_blob(&x) || needs_rev {
+                    if needs_rev {
+                        let ed_sec = identity.secret_ed25519()?;
+                        let x_sec = identity.secret_x25519()?;
+                        let new_rev = crypto::secure_random_zeroizing::<32>();
+                        let upgraded = Identity::from_all_secret_parts(
+                            identity.nickname.clone(),
+                            identity.created_at_ms,
+                            identity.rotation_seq,
+                            &ed_sec,
+                            &x_sec,
+                            None,
+                            Some(&new_rev),
+                        )?;
+                        self.save_identity(&upgraded)?;
+                    } else {
+                        self.save_identity(&identity)?;
+                    }
+                }
+            }
+        }
+        // Re-seal any legacy unencrypted group sender_keys.
+        let group_ids = self.list_group_ids()?;
+        for gid in group_ids {
+            let raw: Option<Vec<u8>> = {
+                let conn = self.conn.lock();
+                conn.query_row(
+                    "SELECT sender_key FROM chats WHERE id=?1",
+                    params![gid],
+                    |r| r.get::<_, Option<Vec<u8>>>(0),
+                )
+                .optional()?
+                .flatten()
+            };
+            if let Some(blob) = raw {
+                if blob.len() == 32 && !is_sealed_blob(&blob) {
+                    let sealed = self.seal_secret(format!("group:{gid}").as_bytes(), &blob)?;
+                    let conn = self.conn.lock();
+                    conn.execute(
+                        "UPDATE chats SET sender_key=?2 WHERE id=?1",
+                        params![gid, sealed],
+                    )?;
+                }
+            }
         }
         Ok(())
     }
@@ -248,23 +400,45 @@ impl Database {
     // ---------------------------------------------------------------------
 
     pub fn save_identity(&self, identity: &Identity) -> Result<()> {
+        let ed_sec = identity.secret_ed25519()?;
+        let x_sec = identity.secret_x25519()?;
+        let rev_sec = identity.secret_revocation()?;
+
+        let ed_sealed = self.seal_secret(b"identity:ed", &*ed_sec)?;
+        let x_sealed = self.seal_secret(b"identity:x", &*x_sec)?;
+        let rev_sealed = match rev_sec {
+            Some(sec) => Some(self.seal_secret(b"identity:rev", &*sec)?),
+            None => None,
+        };
+        let rev_pub = if identity.revocation_public() != [0u8; 32] {
+            Some(identity.revocation_public().to_vec())
+        } else {
+            None
+        };
+
         let conn = self.conn.lock();
         conn.execute(
-            "INSERT INTO identity (id, nickname, created_at_ms, ed_secret, x_secret, ed_public, x_public)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO identity (id, nickname, created_at_ms, ed_secret, x_secret, ed_public, x_public, revocation_secret, revocation_public, rotation_seq)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(id) DO UPDATE SET
                 nickname=excluded.nickname,
                 ed_secret=excluded.ed_secret,
                 x_secret=excluded.x_secret,
                 ed_public=excluded.ed_public,
-                x_public=excluded.x_public",
+                x_public=excluded.x_public,
+                revocation_secret=COALESCE(excluded.revocation_secret, identity.revocation_secret),
+                revocation_public=COALESCE(excluded.revocation_public, identity.revocation_public),
+                rotation_seq=excluded.rotation_seq",
             params![
                 identity.nickname,
                 identity.created_at_ms,
-                identity.secret_ed25519().to_vec(),
-                identity.secret_x25519().to_vec(),
+                ed_sealed,
+                x_sealed,
                 identity.ed25519_public().to_vec(),
                 identity.x25519_public().to_vec(),
+                rev_sealed,
+                rev_pub,
+                identity.rotation_seq as i64,
             ],
         )?;
         Ok(())
@@ -274,7 +448,8 @@ impl Database {
         let conn = self.conn.lock();
         let row = conn
             .query_row(
-                "SELECT nickname, created_at_ms, ed_secret, x_secret FROM identity WHERE id=1",
+                "SELECT nickname, created_at_ms, ed_secret, x_secret, revocation_secret, revocation_public, rotation_seq
+                 FROM identity WHERE id=1",
                 [],
                 |row| {
                     Ok((
@@ -282,24 +457,82 @@ impl Database {
                         row.get::<_, i64>(1)?,
                         row.get::<_, Vec<u8>>(2)?,
                         row.get::<_, Vec<u8>>(3)?,
+                        row.get::<_, Option<Vec<u8>>>(4)?,
+                        row.get::<_, Option<Vec<u8>>>(5)?,
+                        row.get::<_, i64>(6)?,
                     ))
                 },
             )
             .optional()?;
+        drop(conn);
         match row {
             None => Ok(None),
-            Some((nickname, created_at, ed, x)) => {
-                let ed: [u8; 32] = ed
-                    .try_into()
-                    .map_err(|_| RelayError::storage("stored Ed25519 key has wrong length"))?;
-                let x: [u8; 32] = x
-                    .try_into()
-                    .map_err(|_| RelayError::storage("stored X25519 key has wrong length"))?;
-                Ok(Some(Identity::from_secret_parts(
-                    nickname, created_at, ed, x,
-                )))
+            Some((nickname, created_at, ed_blob, x_blob, rev_sec_blob, rev_pub_blob, rot_seq)) => {
+                let ed_raw = self.open_secret(b"identity:ed", &ed_blob)?;
+                let x_raw = self.open_secret(b"identity:x", &x_blob)?;
+                let mut ed = Zeroizing::new([0u8; 32]);
+                let mut x = Zeroizing::new([0u8; 32]);
+                if ed_raw.len() != 32 || x_raw.len() != 32 {
+                    return Err(RelayError::storage("stored identity key has wrong length"));
+                }
+                ed.copy_from_slice(&ed_raw);
+                x.copy_from_slice(&x_raw);
+
+                let rev_sec: Option<Zeroizing<[u8; 32]>> = match rev_sec_blob {
+                    Some(blob) => {
+                        let raw = self.open_secret(b"identity:rev", &blob)?;
+                        if raw.len() != 32 {
+                            return Err(RelayError::storage("stored revocation key has wrong length"));
+                        }
+                        let mut arr = Zeroizing::new([0u8; 32]);
+                        arr.copy_from_slice(&raw);
+                        Some(arr)
+                    }
+                    None => None,
+                };
+                let rev_pub = match rev_pub_blob {
+                    Some(b) if b.len() == 32 => {
+                        let mut arr = [0u8; 32];
+                        arr.copy_from_slice(&b);
+                        Some(arr)
+                    }
+                    _ => None,
+                };
+
+                Ok(Some(Identity::from_all_secret_parts(
+                    nickname,
+                    created_at,
+                    rot_seq.max(0) as u64,
+                    &ed,
+                    &x,
+                    rev_pub,
+                    rev_sec.as_deref(),
+                )?))
             }
         }
+    }
+
+    pub fn save_rotation_cert(&self, cert: &KeyRotationCert) -> Result<()> {
+        let bytes = bincode::serialize(cert)?;
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT OR REPLACE INTO key_rotation_history (seq, cert_bytes) VALUES (?1, ?2)",
+            params![cert.seq as i64, bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_rotation_certs(&self) -> Result<Vec<KeyRotationCert>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT cert_bytes FROM key_rotation_history ORDER BY seq ASC")?;
+        let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+        let mut out = Vec::new();
+        for blob in rows.filter_map(|r| r.ok()) {
+            if let Ok(cert) = bincode::deserialize::<KeyRotationCert>(&blob) {
+                out.push(cert);
+            }
+        }
+        Ok(out)
     }
 
     // ---------------------------------------------------------------------
@@ -310,13 +543,18 @@ impl Database {
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO contacts
-                (id, nickname, user_id, ed_public, x_public, direct_chat_id, verified, added_at_ms, last_seen_ms)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                (id, nickname, user_id, ed_public, x_public, revocation_public, direct_chat_id,
+                 verified, key_changed_warning, revoked, rotation_seq, added_at_ms, last_seen_ms)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
              ON CONFLICT(id) DO UPDATE SET
                 nickname=excluded.nickname,
                 ed_public=excluded.ed_public,
                 x_public=excluded.x_public,
+                revocation_public=COALESCE(excluded.revocation_public, contacts.revocation_public),
                 verified=MAX(contacts.verified, excluded.verified),
+                key_changed_warning=excluded.key_changed_warning,
+                revoked=excluded.revoked,
+                rotation_seq=MAX(contacts.rotation_seq, excluded.rotation_seq),
                 last_seen_ms=COALESCE(excluded.last_seen_ms, contacts.last_seen_ms)",
             params![
                 contact.id,
@@ -324,8 +562,12 @@ impl Database {
                 contact.user_id,
                 contact.ed25519_public_key,
                 contact.x25519_public_key,
+                contact.revocation_public_key,
                 contact.direct_chat_id,
                 contact.verified as i32,
+                contact.key_changed_warning as i32,
+                contact.revoked as i32,
+                contact.rotation_seq as i64,
                 contact.added_at_ms,
                 contact.last_seen_ms,
             ],
@@ -346,7 +588,8 @@ impl Database {
     pub fn contact_for_chat(&self, chat_id: &str) -> Result<Option<Contact>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
-            "SELECT id,nickname,user_id,ed_public,x_public,direct_chat_id,verified,added_at_ms,last_seen_ms
+            "SELECT id,nickname,user_id,ed_public,x_public,revocation_public,direct_chat_id,
+                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms
              FROM contacts WHERE direct_chat_id=?1 LIMIT 1",
         )?;
         Ok(stmt
@@ -379,7 +622,8 @@ impl Database {
     pub fn get_contact(&self, user_id: &str) -> Result<Option<Contact>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
-            "SELECT id,nickname,user_id,ed_public,x_public,direct_chat_id,verified,added_at_ms,last_seen_ms
+            "SELECT id,nickname,user_id,ed_public,x_public,revocation_public,direct_chat_id,
+                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms
              FROM contacts WHERE user_id=?1 OR id=?1 LIMIT 1",
         )?;
         let result = stmt
@@ -388,14 +632,257 @@ impl Database {
         Ok(result)
     }
 
+    pub fn find_contact_by_revocation_key(&self, revocation_public: &[u8; 32]) -> Result<Option<Contact>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id,nickname,user_id,ed_public,x_public,revocation_public,direct_chat_id,
+                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms
+             FROM contacts WHERE revocation_public=?1 LIMIT 1",
+        )?;
+        let result = stmt
+            .query_row(params![revocation_public.to_vec()], contact_from_row)
+            .optional()?;
+        Ok(result)
+    }
+
     pub fn list_contacts(&self) -> Result<Vec<Contact>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
-            "SELECT id,nickname,user_id,ed_public,x_public,direct_chat_id,verified,added_at_ms,last_seen_ms
+            "SELECT id,nickname,user_id,ed_public,x_public,revocation_public,direct_chat_id,
+                    verified,key_changed_warning,revoked,rotation_seq,added_at_ms,last_seen_ms
              FROM contacts ORDER BY nickname COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], contact_from_row)?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn set_contact_verified(&self, user_id: &str, verified: bool, clear_warning: bool) -> Result<()> {
+        let conn = self.conn.lock();
+        if clear_warning {
+            conn.execute(
+                "UPDATE contacts SET verified=?2, key_changed_warning=0, revoked=0 WHERE user_id=?1 OR id=?1",
+                params![user_id, verified as i32],
+            )?;
+        } else {
+            conn.execute(
+                "UPDATE contacts SET verified=?2 WHERE user_id=?1 OR id=?1",
+                params![user_id, verified as i32],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn mark_contact_revoked(&self, user_id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE contacts SET verified=0, key_changed_warning=1, revoked=1 WHERE user_id=?1 OR id=?1",
+            params![user_id],
+        )?;
+        Ok(())
+    }
+
+    /// Migrate local user_id & direct chat IDs across DB tables after local key rotation.
+    pub fn migrate_local_identity_in_chats(
+        &self,
+        old_user_id: &str,
+        new_user_id: &str,
+        new_nickname: &str,
+        new_ed_public: &[u8; 32],
+        new_x_public: &[u8; 32],
+    ) -> Result<Vec<(String, String)>> {
+        let contacts = self.list_contacts()?;
+        let mut migrations = Vec::new();
+        let conn = self.conn.lock();
+        conn.execute("PRAGMA foreign_keys=OFF", [])?;
+        let res = (|| -> Result<()> {
+            let tx = conn.unchecked_transaction()?;
+            for contact in contacts {
+                let old_chat_id = contact.direct_chat_id.clone();
+                let new_chat_id = crate::identity::direct_chat_id(new_user_id, &contact.user_id);
+                if old_chat_id != new_chat_id {
+                    tx.execute(
+                        "UPDATE contacts SET direct_chat_id=?2 WHERE id=?1",
+                        params![contact.id, new_chat_id],
+                    )?;
+                    tx.execute(
+                        "UPDATE chats SET id=?2 WHERE id=?1",
+                        params![old_chat_id, new_chat_id],
+                    )?;
+                    tx.execute(
+                        "UPDATE messages SET chat_id=?2 WHERE chat_id=?1",
+                        params![old_chat_id, new_chat_id],
+                    )?;
+                    tx.execute(
+                        "UPDATE media SET chat_id=?2 WHERE chat_id=?1",
+                        params![old_chat_id, new_chat_id],
+                    )?;
+                    migrations.push((old_chat_id, new_chat_id));
+                }
+            }
+            tx.execute(
+                "UPDATE chats SET creator_id=?2 WHERE creator_id=?1",
+                params![old_user_id, new_user_id],
+            )?;
+            tx.execute(
+                "UPDATE chat_members SET user_id=?2, nickname=?3, ed_public=?4, x_public=?5 WHERE user_id=?1",
+                params![
+                    old_user_id,
+                    new_user_id,
+                    new_nickname,
+                    new_ed_public.to_vec(),
+                    new_x_public.to_vec()
+                ],
+            )?;
+            tx.execute(
+                "UPDATE group_sender_chains SET sender_id=?2 WHERE sender_id=?1",
+                params![old_user_id, new_user_id],
+            )?;
+            tx.execute(
+                "UPDATE group_skipped_keys SET sender_id=?2 WHERE sender_id=?1",
+                params![old_user_id, new_user_id],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })();
+        let _ = conn.execute("PRAGMA foreign_keys=ON", []);
+        res?;
+        Ok(migrations)
+    }
+
+    /// Update a remote contact after verifying a `KeyRotationCert` or manual QR replacement.
+    #[allow(clippy::too_many_arguments)]
+    pub fn migrate_contact_key(
+        &self,
+        old_user_id: &str,
+        new_user_id: &str,
+        new_nickname: &str,
+        new_ed_public: &[u8; 32],
+        new_x_public: &[u8; 32],
+        new_revocation_public: Option<&[u8; 32]>,
+        new_direct_chat_id: &str,
+        seq: u64,
+        verified: bool,
+        key_changed_warning: bool,
+        revoked: bool,
+    ) -> Result<(String, String)> {
+        let old_contact = self.get_contact(old_user_id)?.ok_or_else(|| RelayError::UnknownPeer {
+            peer_id: old_user_id.to_string(),
+        })?;
+        let old_chat_id = old_contact.direct_chat_id;
+        let conn = self.conn.lock();
+        conn.execute("PRAGMA foreign_keys=OFF", [])?;
+        let res = (|| -> Result<()> {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "UPDATE contacts SET
+                    id=?2,
+                    user_id=?2,
+                    nickname=?3,
+                    ed_public=?4,
+                    x_public=?5,
+                    revocation_public=COALESCE(?6, revocation_public),
+                    direct_chat_id=?7,
+                    rotation_seq=?8,
+                    verified=?9,
+                    key_changed_warning=?10,
+                    revoked=?11
+                 WHERE user_id=?1 OR id=?1",
+                params![
+                    old_user_id,
+                    new_user_id,
+                    new_nickname,
+                    new_ed_public.to_vec(),
+                    new_x_public.to_vec(),
+                    new_revocation_public.map(|k| k.to_vec()),
+                    new_direct_chat_id,
+                    seq as i64,
+                    verified as i32,
+                    key_changed_warning as i32,
+                    revoked as i32,
+                ],
+            )?;
+            if old_chat_id != new_direct_chat_id {
+                tx.execute(
+                    "UPDATE chats SET id=?2, title=?3 WHERE id=?1",
+                    params![old_chat_id, new_direct_chat_id, new_nickname],
+                )?;
+                tx.execute(
+                    "UPDATE messages SET chat_id=?2 WHERE chat_id=?1",
+                    params![old_chat_id, new_direct_chat_id],
+                )?;
+                tx.execute(
+                    "UPDATE media SET chat_id=?2 WHERE chat_id=?1",
+                    params![old_chat_id, new_direct_chat_id],
+                )?;
+            }
+            tx.execute(
+                "UPDATE outbox SET peer_id=?2 WHERE peer_id=?1",
+                params![old_user_id, new_user_id],
+            )?;
+            tx.execute(
+                "UPDATE chat_members SET user_id=?2, nickname=?3, ed_public=?4, x_public=?5 WHERE user_id=?1",
+                params![
+                    old_user_id,
+                    new_user_id,
+                    new_nickname,
+                    new_ed_public.to_vec(),
+                    new_x_public.to_vec()
+                ],
+            )?;
+            tx.execute(
+                "UPDATE group_sender_chains SET sender_id=?2 WHERE sender_id=?1",
+                params![old_user_id, new_user_id],
+            )?;
+            tx.execute(
+                "UPDATE group_skipped_keys SET sender_id=?2 WHERE sender_id=?1",
+                params![old_user_id, new_user_id],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })();
+        let _ = conn.execute("PRAGMA foreign_keys=ON", []);
+        res?;
+        Ok((old_chat_id, new_direct_chat_id.to_string()))
+    }
+
+    pub fn update_group_member_key(
+        &self,
+        old_user_id: &str,
+        new_user_id: &str,
+        new_nickname: &str,
+        new_ed_public: &[u8; 32],
+        new_x_public: &[u8; 32],
+    ) -> Result<Vec<String>> {
+        let conn = self.conn.lock();
+        let mut group_ids = Vec::new();
+        {
+            let mut stmt = conn.prepare("SELECT chat_id FROM chat_members WHERE user_id=?1")?;
+            let rows = stmt.query_map(params![old_user_id], |r| r.get::<_, String>(0))?;
+            for gid in rows.filter_map(|r| r.ok()) {
+                group_ids.push(gid);
+            }
+        }
+        if !group_ids.is_empty() {
+            conn.execute(
+                "UPDATE chat_members SET user_id=?2, nickname=?3, ed_public=?4, x_public=?5 WHERE user_id=?1",
+                params![
+                    old_user_id,
+                    new_user_id,
+                    new_nickname,
+                    new_ed_public.to_vec(),
+                    new_x_public.to_vec()
+                ],
+            )?;
+            conn.execute(
+                "UPDATE group_sender_chains SET sender_id=?2 WHERE sender_id=?1",
+                params![old_user_id, new_user_id],
+            )?;
+            conn.execute(
+                "UPDATE group_skipped_keys SET sender_id=?2 WHERE sender_id=?1",
+                params![old_user_id, new_user_id],
+            )?;
+        }
+        Ok(group_ids)
     }
 
     pub fn touch_contact(&self, user_id: &str, timestamp_ms: i64) -> Result<()> {
@@ -425,12 +912,13 @@ impl Database {
         key: &[u8; 32],
         epoch: u64,
     ) -> Result<()> {
+        let sealed = self.seal_secret(format!("group:{chat_id}").as_bytes(), key)?;
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO chats (id, kind, title, ttl, sender_key, sender_key_epoch, created_at_ms)
              VALUES (?1, 'group', ?2, 5, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET title=?2, sender_key=?3, sender_key_epoch=?4",
-            params![chat_id, title, key.to_vec(), epoch as i64, now_ms()],
+            params![chat_id, title, sealed, epoch as i64, now_ms()],
         )?;
         Ok(())
     }
@@ -443,6 +931,7 @@ impl Database {
         creator_id: Option<&str>,
         created_at: i64,
     ) -> Result<()> {
+        let sealed = self.seal_secret(format!("group:{group_id}").as_bytes(), group_key)?;
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO chats (id, kind, title, ttl, sender_key, sender_key_epoch, creator_id, created_at_ms)
@@ -450,9 +939,172 @@ impl Database {
              ON CONFLICT(id) DO UPDATE SET
                 title=?2,
                 creator_id=COALESCE(chats.creator_id, excluded.creator_id)",
-            params![group_id, name, group_key.to_vec(), creator_id, created_at],
+            params![group_id, name, sealed, creator_id, created_at],
         )?;
         Ok(())
+    }
+
+    pub fn rotate_group_epoch(&self, group_id: &str, new_key: &[u8; 32], new_epoch: u64) -> Result<()> {
+        let sealed = self.seal_secret(format!("group:{group_id}").as_bytes(), new_key)?;
+        let conn = self.conn.lock();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE chats SET sender_key=?2, sender_key_epoch=?3 WHERE id=?1 AND kind='group'",
+            params![group_id, sealed, new_epoch as i64],
+        )?;
+        tx.execute(
+            "DELETE FROM group_sender_chains WHERE chat_id=?1 AND epoch < ?2",
+            params![group_id, new_epoch as i64],
+        )?;
+        tx.execute(
+            "DELETE FROM group_skipped_keys WHERE chat_id=?1 AND epoch < ?2",
+            params![group_id, new_epoch as i64],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn save_sender_chain(
+        &self,
+        chat_id: &str,
+        sender_id: &str,
+        epoch: u64,
+        chain_index: u32,
+        chain_key: &[u8; 32],
+    ) -> Result<()> {
+        let aad = format!("chain:{chat_id}:{sender_id}:{epoch}");
+        let sealed = self.seal_secret(aad.as_bytes(), chain_key)?;
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO group_sender_chains (chat_id, sender_id, epoch, chain_index, chain_key, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(chat_id, sender_id, epoch) DO UPDATE SET
+                chain_index=excluded.chain_index,
+                chain_key=excluded.chain_key,
+                updated_at_ms=excluded.updated_at_ms",
+            params![
+                chat_id,
+                sender_id,
+                epoch as i64,
+                chain_index as i64,
+                sealed,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_sender_chain(
+        &self,
+        chat_id: &str,
+        sender_id: &str,
+        epoch: u64,
+    ) -> Result<Option<(u32, Zeroizing<[u8; 32]>)>> {
+        let conn = self.conn.lock();
+        let row: Option<(i64, Vec<u8>)> = conn
+            .query_row(
+                "SELECT chain_index, chain_key FROM group_sender_chains
+                 WHERE chat_id=?1 AND sender_id=?2 AND epoch=?3",
+                params![chat_id, sender_id, epoch as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        drop(conn);
+        match row {
+            None => Ok(None),
+            Some((idx, blob)) => {
+                let aad = format!("chain:{chat_id}:{sender_id}:{epoch}");
+                let raw = self.open_secret(aad.as_bytes(), &blob)?;
+                if raw.len() != 32 {
+                    return Err(RelayError::storage("stored chain key has wrong length"));
+                }
+                let mut key = Zeroizing::new([0u8; 32]);
+                key.copy_from_slice(&raw);
+                Ok(Some((idx.max(0) as u32, key)))
+            }
+        }
+    }
+
+    pub fn store_skipped_message_key(
+        &self,
+        chat_id: &str,
+        sender_id: &str,
+        epoch: u64,
+        msg_index: u32,
+        msg_key: &[u8; 32],
+    ) -> Result<()> {
+        let aad = format!("skip:{chat_id}:{sender_id}:{epoch}:{msg_index}");
+        let sealed = self.seal_secret(aad.as_bytes(), msg_key)?;
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT OR IGNORE INTO group_skipped_keys
+                (chat_id, sender_id, epoch, msg_index, message_key, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                chat_id,
+                sender_id,
+                epoch as i64,
+                msg_index as i64,
+                sealed,
+                now_ms()
+            ],
+        )?;
+        // Cap stored skipped keys per sender chain to bound storage.
+        conn.execute(
+            "DELETE FROM group_skipped_keys
+             WHERE chat_id=?1 AND sender_id=?2 AND epoch=?3
+               AND msg_index NOT IN (
+                   SELECT msg_index FROM group_skipped_keys
+                   WHERE chat_id=?1 AND sender_id=?2 AND epoch=?3
+                   ORDER BY msg_index DESC LIMIT ?4
+               )",
+            params![
+                chat_id,
+                sender_id,
+                epoch as i64,
+                MAX_SKIPPED_KEYS_PER_CHAIN as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn take_skipped_message_key(
+        &self,
+        chat_id: &str,
+        sender_id: &str,
+        epoch: u64,
+        msg_index: u32,
+    ) -> Result<Option<Zeroizing<[u8; 32]>>> {
+        let conn = self.conn.lock();
+        let blob: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT message_key FROM group_skipped_keys
+                 WHERE chat_id=?1 AND sender_id=?2 AND epoch=?3 AND msg_index=?4",
+                params![chat_id, sender_id, epoch as i64, msg_index as i64],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if blob.is_some() {
+            conn.execute(
+                "DELETE FROM group_skipped_keys
+                 WHERE chat_id=?1 AND sender_id=?2 AND epoch=?3 AND msg_index=?4",
+                params![chat_id, sender_id, epoch as i64, msg_index as i64],
+            )?;
+        }
+        drop(conn);
+        match blob {
+            None => Ok(None),
+            Some(b) => {
+                let aad = format!("skip:{chat_id}:{sender_id}:{epoch}:{msg_index}");
+                let raw = self.open_secret(aad.as_bytes(), &b)?;
+                if raw.len() != 32 {
+                    return Err(RelayError::storage("skipped message key has wrong length"));
+                }
+                let mut key = Zeroizing::new([0u8; 32]);
+                key.copy_from_slice(&raw);
+                Ok(Some(key))
+            }
+        }
     }
 
     pub fn group_creator(&self, group_id: &str) -> Result<Option<String>> {
@@ -520,13 +1172,20 @@ impl Database {
                 },
             )
             .optional()?;
+        drop(conn);
         match row {
-            Some((id, name, Some(key), created_at)) if key.len() == 32 => Ok(Some(GroupInfo {
-                group_id: id,
-                name,
-                group_key: key,
-                created_at,
-            })),
+            Some((id, name, Some(blob), created_at)) => {
+                let raw = self.open_secret(format!("group:{id}").as_bytes(), &blob)?;
+                if raw.len() != 32 {
+                    return Ok(None);
+                }
+                Ok(Some(GroupInfo {
+                    group_id: id,
+                    name,
+                    group_key: raw.to_vec(),
+                    created_at,
+                }))
+            }
             _ => Ok(None),
         }
     }
@@ -617,7 +1276,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn group_key(&self, chat_id: &str) -> Result<Option<([u8; 32], u64)>> {
+    pub fn group_key(&self, chat_id: &str) -> Result<Option<(Zeroizing<[u8; 32]>, u64)>> {
         let conn = self.conn.lock();
         let row = conn
             .query_row(
@@ -626,12 +1285,16 @@ impl Database {
                 |row| Ok((row.get::<_, Option<Vec<u8>>>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?;
+        drop(conn);
         match row {
-            Some((Some(key), epoch)) => {
-                let key: [u8; 32] = key
-                    .try_into()
-                    .map_err(|_| RelayError::storage("stored group key has wrong length"))?;
-                Ok(Some((key, epoch as u64)))
+            Some((Some(blob), epoch)) => {
+                let raw = self.open_secret(format!("group:{chat_id}").as_bytes(), &blob)?;
+                if raw.len() != 32 {
+                    return Err(RelayError::storage("stored group key has wrong length"));
+                }
+                let mut key = Zeroizing::new([0u8; 32]);
+                key.copy_from_slice(&raw);
+                Ok(Some((key, epoch.max(1) as u64)))
             }
             _ => Ok(None),
         }
@@ -1128,22 +1791,35 @@ impl Database {
         Ok(())
     }
 
+    /// Selective retransmit with exponential backoff:
+    /// attempt 0 -> immediate, 1 -> 4s, 2 -> 8s, 3 -> 16s, 4 -> 32s, 5 -> 64s, 6 -> 128s, >=7 -> 256s.
     pub fn next_outbox(
         &self,
         now: i64,
         limit: u32,
-        retry_after_ms: i64,
+        _base_retry_ms: i64,
     ) -> Result<Vec<StoredPacket>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
-            "SELECT packet_id,peer_id,bytes,kind,priority,message_id,attempts,created_at_ms
+            "SELECT packet_id,peer_id,bytes,kind,priority,message_id,attempts,last_sent_at_ms,created_at_ms
              FROM outbox
-             WHERE last_sent_at_ms IS NULL OR last_sent_at_ms <= ?1
+             WHERE last_sent_at_ms IS NULL
+                OR (?1 - last_sent_at_ms) >= (
+                    CASE
+                        WHEN attempts <= 0 THEN 0
+                        WHEN attempts = 1 THEN 4000
+                        WHEN attempts = 2 THEN 8000
+                        WHEN attempts = 3 THEN 16000
+                        WHEN attempts = 4 THEN 32000
+                        WHEN attempts = 5 THEN 64000
+                        WHEN attempts = 6 THEN 128000
+                        ELSE 256000
+                    END
+                )
              ORDER BY priority ASC, created_at_ms ASC, packet_id ASC
              LIMIT ?2",
         )?;
-        let cutoff = now.saturating_sub(retry_after_ms);
-        let rows = stmt.query_map(params![cutoff, limit.clamp(1, 256)], |row| {
+        let rows = stmt.query_map(params![now, limit.clamp(1, 256)], |row| {
             Ok(StoredPacket {
                 packet_id: blob_id(row.get::<_, Vec<u8>>(0)?)?,
                 peer_id: row.get(1)?,
@@ -1152,7 +1828,8 @@ impl Database {
                 priority: row.get::<_, i32>(4)?.clamp(0, 255) as u8,
                 message_id: row.get(5)?,
                 attempts: row.get::<_, i64>(6)?.max(0) as u32,
-                created_at_ms: row.get(7)?,
+                last_sent_at_ms: row.get(7)?,
+                created_at_ms: row.get(8)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -1328,6 +2005,90 @@ impl Database {
     }
 
     // ---------------------------------------------------------------------
+    // Peer Reputation Scoring
+    // ---------------------------------------------------------------------
+
+    pub fn record_peer_forward(&self, peer_id: &str) -> Result<()> {
+        if peer_id.trim().is_empty() || peer_id == "*" {
+            return Ok(());
+        }
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO peer_reputation (peer_id, score, forwarded_count, acked_count, drop_count, updated_at_ms)
+             VALUES (?1, 0.6, 1, 0, 0, ?2)
+             ON CONFLICT(peer_id) DO UPDATE SET
+                forwarded_count = forwarded_count + 1,
+                updated_at_ms = ?2",
+            params![peer_id, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_peer_ack_or_progress(&self, peer_id: &str) -> Result<()> {
+        if peer_id.trim().is_empty() || peer_id == "*" {
+            return Ok(());
+        }
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO peer_reputation (peer_id, score, forwarded_count, acked_count, drop_count, updated_at_ms)
+             VALUES (?1, 0.72, 0, 1, 0, ?2)
+             ON CONFLICT(peer_id) DO UPDATE SET
+                acked_count = acked_count + 1,
+                score = MIN(1.0, score + 0.08 * (1.0 - score)),
+                updated_at_ms = ?2",
+            params![peer_id, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_peer_drop(&self, peer_id: &str) -> Result<()> {
+        if peer_id.trim().is_empty() || peer_id == "*" {
+            return Ok(());
+        }
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO peer_reputation (peer_id, score, forwarded_count, acked_count, drop_count, updated_at_ms)
+             VALUES (?1, 0.45, 0, 0, 1, ?2)
+             ON CONFLICT(peer_id) DO UPDATE SET
+                drop_count = drop_count + 1,
+                score = MAX(0.05, score * 0.78),
+                updated_at_ms = ?2",
+            params![peer_id, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_peer_reputations(&self) -> Result<Vec<PeerReputationInfo>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT peer_id, score, forwarded_count, acked_count, drop_count
+             FROM peer_reputation ORDER BY score DESC, acked_count DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(PeerReputationInfo {
+                peer_id: row.get(0)?,
+                score: row.get(1)?,
+                forwarded_count: row.get::<_, i64>(2)?.max(0) as u64,
+                acked_count: row.get::<_, i64>(3)?.max(0) as u64,
+                drop_count: row.get::<_, i64>(4)?.max(0) as u64,
+            })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn peer_score(&self, peer_id: &str) -> Result<f64> {
+        let conn = self.conn.lock();
+        let score: Option<f64> = conn
+            .query_row(
+                "SELECT score FROM peer_reputation WHERE peer_id=?1",
+                params![peer_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(score.unwrap_or(0.6))
+    }
+
+    // ---------------------------------------------------------------------
     // Replay protection and maintenance
     // ---------------------------------------------------------------------
 
@@ -1370,6 +2131,8 @@ impl Database {
         let conn = self.conn.lock();
         let tx = conn.unchecked_transaction()?;
         for table in [
+            "group_skipped_keys",
+            "group_sender_chains",
             "media_chunks",
             "media",
             "messages",
@@ -1379,6 +2142,8 @@ impl Database {
             "outbox",
             "relay_pool",
             "seen_packets",
+            "peer_reputation",
+            "key_rotation_history",
             "identity",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])?;
@@ -1427,16 +2192,21 @@ impl Database {
 fn contact_from_row(row: &Row<'_>) -> rusqlite::Result<Contact> {
     let ed: Vec<u8> = row.get(3)?;
     let x: Vec<u8> = row.get(4)?;
+    let rev: Option<Vec<u8>> = row.get(5)?;
     Ok(Contact {
         id: row.get(0)?,
         nickname: row.get(1)?,
         user_id: row.get(2)?,
         ed25519_public_key: ed,
         x25519_public_key: x,
-        direct_chat_id: row.get(5)?,
-        verified: row.get::<_, i32>(6)? != 0,
-        added_at_ms: row.get(7)?,
-        last_seen_ms: row.get(8)?,
+        revocation_public_key: rev,
+        direct_chat_id: row.get(6)?,
+        verified: row.get::<_, i32>(7)? != 0,
+        key_changed_warning: row.get::<_, i32>(8)? != 0,
+        revoked: row.get::<_, i32>(9)? != 0,
+        rotation_seq: row.get::<_, i64>(10)?.max(0) as u64,
+        added_at_ms: row.get(11)?,
+        last_seen_ms: row.get(12)?,
     })
 }
 

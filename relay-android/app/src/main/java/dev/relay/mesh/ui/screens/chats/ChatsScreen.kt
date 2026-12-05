@@ -1060,6 +1060,18 @@ private fun NetworkDiagnosticsSheet(
                     label = "Активные сессии",
                     value = (stats?.activeSessions ?: 0u).toString(),
                 )
+                DiagDivider()
+                DiagRow(
+                    label = "Адаптивный PoW",
+                    value = "${stats?.powDifficultyBits ?: 14u} бит • транзит ${stats?.transitPowDifficultyBits ?: 14u} бит",
+                    accent = (stats?.transitPowDifficultyBits ?: 14u) > (stats?.powDifficultyBits ?: 14u),
+                )
+                DiagDivider()
+                DiagRow(
+                    label = "Хранилище ключей",
+                    value = repository.hardwareSecurityBackend(),
+                    accent = true,
+                )
             }
 
             Text(

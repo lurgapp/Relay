@@ -268,11 +268,24 @@ class BleTransport(
         _peers.value = emptySet()
     }
 
+    fun connectedPeerIds(): List<String> = buildList {
+        clients.values
+            .filter { it.state == ClientState.READY }
+            .forEach { add("ble:${it.routeHex}") }
+        subscribers.keys.forEach { address ->
+            val route = addressToRoute[address] ?: address
+            add("ble:$route")
+        }
+    }.distinct()
+
     override suspend fun send(frames: List<OutboundPacket>) {
         if (!_running.value || frames.isEmpty()) return
         for (frame in frames) {
+            val targets = frame.targetPeers.toSet()
             for ((address, session) in clients) {
                 if (session.state != ClientState.READY) continue
+                val peerKey = "ble:${session.routeHex}"
+                if (targets.isNotEmpty() && peerKey !in targets) continue
                 val queue = clientWriteQueues.getOrPut(address) { ArrayDeque() }
                 var startDrain = false
                 synchronized(queue) {
@@ -287,9 +300,11 @@ class BleTransport(
                 var startServerDrain = false
                 synchronized(serverNotifyQueue) {
                     for ((address, device) in subscribers) {
+                        val peerKey = "ble:${addressToRoute[address] ?: address}"
+                        if (targets.isNotEmpty() && peerKey !in targets) continue
                         serverNotifyQueue.addLast(PendingNotification(address, device, frame.bytes))
                     }
-                    if (!serverNotifying) startServerDrain = true
+                    if (!serverNotifying && serverNotifyQueue.isNotEmpty()) startServerDrain = true
                 }
                 if (startServerDrain) {
                     scope.launch { drainServerQueue() }

@@ -113,6 +113,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     val identity by repository.identity.collectAsStateWithLifecycle()
     val stats by repository.stats.collectAsStateWithLifecycle()
     val fingerprint by vm.fingerprint.collectAsStateWithLifecycle()
+    val revocationBundle by vm.revocationBundle.collectAsStateWithLifecycle()
+    val securityBackend by vm.securityBackend.collectAsStateWithLifecycle()
     val checking by vm.checking.collectAsStateWithLifecycle()
     val manifest by vm.manifest.collectAsStateWithLifecycle()
     val downloaded by vm.downloaded.collectAsStateWithLifecycle()
@@ -128,6 +130,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var screenSecurity by rememberSaveable { mutableStateOf(prefs.getBoolean("screen_security", false)) }
     var name by rememberSaveable { mutableStateOf(identity?.nickname.orEmpty()) }
     var showWipe by rememberSaveable { mutableStateOf(false) }
+    var showRevocationDialog by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.setNotificationsEnabled(granted)
@@ -135,6 +138,12 @@ fun SettingsScreen(onBack: () -> Unit) {
 
     LaunchedEffect(identity?.nickname) {
         if (name.isBlank()) name = identity?.nickname.orEmpty()
+    }
+    LaunchedEffect(updateMessage) {
+        val msg = updateMessage ?: return@LaunchedEffect
+        if (msg.contains("Ключ") || msg.contains("ключ") || msg.contains("Cross-Signing") || msg.contains("Ed25519")) {
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
     LaunchedEffect(Unit) {
         repository.setRelayEnabled(relayEnabled)
@@ -234,8 +243,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SectionTitle("Криптография")
                 SettingsGroup {
                     SettingsRow(
-                        title = "Перегенерировать ключи",
-                        subtitle = "Создать новую пару Ed25519 / X25519",
+                        title = "Быстрая смена ключей",
+                        subtitle = "Мгновенная ротация Ed25519 / X25519 с Cross-Signing",
                         titleColor = colors.accent,
                         onClick = {
                             Haptics.heavy(view)
@@ -244,8 +253,31 @@ fun SettingsScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
                     }
+                    Divider()
+                    SettingsRow(
+                        title = "Ключ экстренного отзыва",
+                        subtitle = "Оффлайн-бэкап или отзыв украденного ключа",
+                        onClick = {
+                            Haptics.click(view)
+                            vm.loadRevocationKey()
+                            showRevocationDialog = true
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Security, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                    }
+                    Divider()
+                    SettingsRow(
+                        title = "Аппаратная защита",
+                        subtitle = securityBackend,
+                    ) {
+                        Text(
+                            "AES-256-GCM",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = colors.online,
+                        )
+                    }
                 }
-                Caption("При перегенерации старый QR-код перестанет действовать — близким контактам нужно будет отсканировать новый ключ.")
+                Caption("Смена ключей происходит в одно нажатие: новый ключ подписывается старым (Cross-Signing), а собеседники обновляют его автоматически без потери доверия.")
 
                 SectionTitle("Приватность и радиосеть")
                 SettingsGroup {
@@ -422,7 +454,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     SettingsRow(title = "relay.lurg.pro", subtitle = "Сайт и загрузка APK", onClick = { uriHandler.openUri(vm.websiteUrl) }) {
                         Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
                     }
-                    SettingsRow(title = "Безопасность", subtitle = "Ed25519 · X25519 · Noise XX · ChaCha20") {
+                    SettingsRow(title = "Безопасность", subtitle = "Ed25519 · X25519 · Noise XX · Hash Ratchet") {
                         Icon(Icons.Rounded.Security, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -436,6 +468,77 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
         }
+    }
+
+    if (showRevocationDialog) {
+        var revokeInput by remember { mutableStateOf("") }
+        var revokeReason by remember { mutableStateOf("Устройство утеряно или украдено") }
+        AlertDialog(
+            onDismissRequest = { showRevocationDialog = false },
+            containerColor = colors.surface,
+            title = { Text("Ключ экстренного отзыва", color = colors.text) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Сохраните этот ключ в надёжном месте оффлайн. Он позволяет отозвать ваш основной ключ при краже телефона.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                    )
+                    revocationBundle?.let { bundle ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surfaceAlt)
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(bundle))
+                                    Haptics.click(view)
+                                }
+                                .padding(10.dp),
+                        ) {
+                            Text(
+                                text = "${bundle.take(44)}… (нажмите, чтобы скопировать)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = colors.accent,
+                            )
+                        }
+                    }
+                    Text(
+                        "Отозвать скомпрометированный ключ:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.text,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = revokeInput,
+                        onValueChange = { revokeInput = it },
+                        placeholder = { Text("relay://revoke-key/v1/…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = revokeReason,
+                        onValueChange = { revokeReason = it },
+                        placeholder = { Text("Причина отзыва") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = revokeInput.trim().startsWith("relay://revoke-key/"),
+                    onClick = {
+                        showRevocationDialog = false
+                        Haptics.heavy(view)
+                        vm.revokeWithOfflineKey(revokeInput.trim(), revokeReason.trim())
+                    },
+                ) { Text("Отозвать ключ", color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRevocationDialog = false }) { Text("Закрыть", color = colors.muted) }
+            },
+        )
     }
 
     if (showWipe) {

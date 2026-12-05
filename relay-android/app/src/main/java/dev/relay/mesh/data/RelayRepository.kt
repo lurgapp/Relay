@@ -13,8 +13,11 @@ import dev.relay.mesh.core.MediaType
 import dev.relay.mesh.core.Message
 import dev.relay.mesh.core.MessageStatus
 import dev.relay.mesh.core.OutboundPacket
+import dev.relay.mesh.core.PeerReputationInfo
+import dev.relay.mesh.core.QrInspection
 import dev.relay.mesh.core.RelayEngine
 import dev.relay.mesh.core.RelayStats
+import dev.relay.mesh.security.HardwareKeystore
 import dev.relay.mesh.service.MessageNotifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,16 +93,22 @@ class RelayRepository(private val context: Context) {
                 if (engine != null) return@withLock
                 val base = File(context.filesDir, "relay").apply { mkdirs() }
                 val media = File(base, "media").apply { mkdirs() }
-                withContext(ffi) {
-                    val created = RelayEngine(
-                        File(base, "relay.sqlite").absolutePath,
-                        media.absolutePath,
-                    )
-                    engine = created
-                    _identity.value = created.getIdentity()
-                    refreshChatsLocked()
-                    _contacts.value = created.listContacts()
-                    _stats.value = created.getStats()
+                val masterKey = HardwareKeystore.loadOrCreateMasterKey(context)
+                try {
+                    withContext(ffi) {
+                        val created = RelayEngine(
+                            File(base, "relay.sqlite").absolutePath,
+                            media.absolutePath,
+                            masterKey,
+                        )
+                        engine = created
+                        _identity.value = created.getIdentity()
+                        refreshChatsLocked()
+                        _contacts.value = created.listContacts()
+                        _stats.value = created.getStats()
+                    }
+                } finally {
+                    HardwareKeystore.zeroize(masterKey)
                 }
                 _ready.value = true
             }
@@ -136,11 +145,59 @@ class RelayRepository(private val context: Context) {
         onEngine { it.clearRelayPool() }
         _stats.value = onEngine { it.getStats() }
     }
-    suspend fun regenerateIdentity(nickname: String): IdentityInfo {
-        val info = onEngine { it.regenerateIdentity(nickname) }
+    suspend fun regenerateIdentity(nickname: String): IdentityInfo = rotateIdentity(nickname)
+
+    suspend fun rotateIdentity(nickname: String? = null): IdentityInfo {
+        val info = onEngine { it.rotateIdentity(nickname) }
         _identity.value = info
+        withContext(ffi) {
+            _contacts.value = engine?.listContacts().orEmpty()
+            refreshChatsLocked()
+        }
+        notifyOutbound()
         return info
     }
+
+    suspend fun exportRevocationKey(): String = onEngine { it.exportRevocationKey() }
+
+    suspend fun revokeIdentityWithKey(bundle: String, reason: String): IdentityInfo {
+        val info = onEngine { it.revokeIdentityWithKey(bundle, reason) }
+        _identity.value = info
+        withContext(ffi) {
+            _contacts.value = engine?.listContacts().orEmpty()
+            refreshChatsLocked()
+        }
+        notifyOutbound()
+        return info
+    }
+
+    suspend fun inspectQrPayload(qrPayload: String): QrInspection =
+        onEngine { it.inspectQrPayload(qrPayload) }
+
+    suspend fun verifyContactQr(
+        contactUserId: String,
+        qrPayload: String,
+        confirmKeyChange: Boolean,
+    ): Contact {
+        val contact = onEngine { it.verifyContactQr(contactUserId, qrPayload, confirmKeyChange) }
+        withContext(ffi) {
+            _contacts.value = engine?.listContacts().orEmpty()
+            refreshChatsLocked()
+        }
+        notifyOutbound()
+        return contact
+    }
+
+    suspend fun rotateGroupKeys(groupId: String) {
+        onEngine { it.rotateGroupKeys(groupId) }
+        refreshChats()
+        notifyOutbound()
+    }
+
+    suspend fun peerReputations(): List<PeerReputationInfo> =
+        onEngine { it.getPeerReputations() }
+
+    fun hardwareSecurityBackend(): String = HardwareKeystore.backendLabel(context)
     suspend fun panicWipe() {
         onEngine { it.panicWipe() }
         _identity.value = null
@@ -196,9 +253,13 @@ class RelayRepository(private val context: Context) {
         return message
     }
 
-    suspend fun popOutbound(maxMtu: UInt, limit: UInt): List<OutboundPacket> {
+    suspend fun popOutbound(
+        maxMtu: UInt,
+        limit: UInt,
+        connectedPeers: List<String> = emptyList(),
+    ): List<OutboundPacket> {
         if (!ready.value) return emptyList()
-        val packets = onEngine { it.popOutboundPackets(maxMtu, limit) }
+        val packets = onEngine { it.popOutboundForPeers(maxMtu, limit, connectedPeers) }
         if (packets.isNotEmpty()) {
             collectEventsLocked()
             // Outbox drain itself produces no EngineEvents, so refresh the
@@ -234,6 +295,17 @@ class RelayRepository(private val context: Context) {
 
     private suspend fun applyEvents(events: EngineEvents) {
         if (events.messages.isNotEmpty()) mergeMessages(events.messages)
+        if (events.migratedChats.isNotEmpty()) {
+            val next = _messages.value.toMutableMap()
+            for (migration in events.migratedChats) {
+                val moved = next.remove(migration.oldChatId)
+                if (moved != null) {
+                    next[migration.newChatId] = moved.map { it.copy(chatId = migration.newChatId) }
+                }
+            }
+            _messages.value = next
+            _contacts.value = onEngine { it.listContacts() }
+        }
         if (events.deletedChatIds.isNotEmpty()) {
             val next = _messages.value.toMutableMap()
             for (chatId in events.deletedChatIds) {
@@ -244,7 +316,8 @@ class RelayRepository(private val context: Context) {
         }
         if (events.receipts.isNotEmpty()) applyReceipts(events.receipts)
         if (events.mediaProgress.isNotEmpty()) applyMediaProgress(events.mediaProgress)
-        if (events.messages.isNotEmpty() || events.receipts.isNotEmpty() || events.mediaProgress.isNotEmpty() || events.peers.isNotEmpty() || events.deletedChatIds.isNotEmpty()) {
+        if (events.messages.isNotEmpty() || events.receipts.isNotEmpty() || events.mediaProgress.isNotEmpty() || events.peers.isNotEmpty() || events.deletedChatIds.isNotEmpty() || events.migratedChats.isNotEmpty()) {
+            _contacts.value = onEngine { it.listContacts() }
             refreshChats()
         }
         if (events.warnings.isNotEmpty()) {

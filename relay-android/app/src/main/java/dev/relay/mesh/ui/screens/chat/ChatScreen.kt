@@ -193,6 +193,11 @@ fun ChatScreen(
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val messages by vm.messages.collectAsStateWithLifecycle()
     val chat by vm.chat.collectAsStateWithLifecycle()
+    val contacts by repository.contacts.collectAsStateWithLifecycle()
+    val directContact = remember(contacts, chatId) {
+        contacts.firstOrNull { it.directChatId == chatId }
+    }
+    var showVerifyQrDialog by remember { mutableStateOf(false) }
     val replyTo by vm.replyTo.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
     val vmError by vm.error.collectAsStateWithLifecycle()
@@ -423,6 +428,33 @@ fun ChatScreen(
             onLeaveGroup = { showLeaveConfirm = true },
             onDelete = { showDeleteConfirm = true },
         )
+        if (directContact != null && (directContact.keyChangedWarning || directContact.revoked)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.danger.copy(alpha = 0.14f))
+                    .border(0.5.dp, colors.danger.copy(alpha = 0.4f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (directContact.revoked) {
+                        "⚠️ Ключ контакта отозван. Требуется повторная проверка по QR."
+                    } else {
+                        "⚠️ Ключ собеседника изменился. Проверьте QR-код."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.danger,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { showVerifyQrDialog = true },
+                ) {
+                    Text("Проверить", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         val listState = rememberLazyListState()
         LaunchedEffect(messages, pendingScrollMessageId) {
             val targetId = pendingScrollMessageId ?: return@LaunchedEffect
@@ -556,11 +588,41 @@ fun ChatScreen(
                     })
                     InfoRow("Шифрование", when (chat?.kind) {
                         ChatKind.BROADCAST -> "Ed25519 подпись"
-                        ChatKind.GROUP -> "ChaCha20-Poly1305 + Ed25519"
+                        ChatKind.GROUP -> "Hash Ratchet + Ed25519"
                         else -> "Noise XX + ChaCha20"
                     })
+                    if (directContact != null) {
+                        InfoRow(
+                            "Верификация",
+                            when {
+                                directContact.revoked -> "⚠️ Ключ отозван"
+                                directContact.keyChangedWarning -> "⚠️ Ключ изменён"
+                                directContact.verified -> "Подтверждён по QR"
+                                else -> "Не подтверждён"
+                            },
+                        )
+                    }
                     if (chat?.kind == ChatKind.GROUP) {
                         InfoRow("Удаление группы", if (chat?.canDelete == true) "Вы создатель" else "Только создатель")
+                        TextButton(
+                            onClick = {
+                                showInfo = false
+                                vm.rotateGroupKeys {
+                                    Toast.makeText(context, "Запущена новая эпоха ключей группы", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        ) {
+                            Text("Обновить ключи эпохи (Forward Secrecy)", color = colors.accent)
+                        }
+                    } else if (directContact != null) {
+                        TextButton(
+                            onClick = {
+                                showInfo = false
+                                showVerifyQrDialog = true
+                            },
+                        ) {
+                            Text("Проверить / обновить ключ по QR", color = colors.accent)
+                        }
                     }
                 }
             },
@@ -594,6 +656,74 @@ fun ChatScreen(
                     }
                 }
                 else -> null
+            },
+        )
+    }
+
+    if (showVerifyQrDialog && directContact != null) {
+        var qrInput by remember { mutableStateOf("") }
+        var confirmChange by remember { mutableStateOf(false) }
+        var verifyErr by remember { mutableStateOf<String?>(null) }
+        val clipboard = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { showVerifyQrDialog = false },
+            containerColor = colors.surface,
+            title = { Text("Проверка ключа по QR", color = colors.text) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Вставьте актуальный QR-ключ собеседника (${directContact.nickname}) для ручной повторной верификации.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = qrInput,
+                        onValueChange = { qrInput = it; verifyErr = null },
+                        placeholder = { Text("relay://id/v1/…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { clipboard.getText()?.text?.let { qrInput = it } }) {
+                            Text("Вставить", color = colors.accent)
+                        }
+                        TextButton(onClick = { confirmChange = !confirmChange }) {
+                            Text(
+                                if (confirmChange) "✓ Подтвердить смену ключа" else "Разрешить смену ключа",
+                                color = if (confirmChange) colors.accent else colors.muted,
+                            )
+                        }
+                    }
+                    verifyErr?.let {
+                        Text(it, color = colors.danger, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = qrInput.trim().startsWith("relay://id/"),
+                    onClick = {
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    repository.verifyContactQr(
+                                        directContact.userId,
+                                        qrInput.trim(),
+                                        confirmChange,
+                                    )
+                                }
+                            }.onSuccess {
+                                showVerifyQrDialog = false
+                                Toast.makeText(context, "Ключ контакта подтверждён", Toast.LENGTH_SHORT).show()
+                            }.onFailure {
+                                verifyErr = it.message ?: "Ошибка проверки QR"
+                            }
+                        }
+                    },
+                ) { Text("Проверить", color = colors.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVerifyQrDialog = false }) { Text("Отмена", color = colors.muted) }
             },
         )
     }

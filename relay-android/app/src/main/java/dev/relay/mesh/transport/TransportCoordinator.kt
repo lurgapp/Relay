@@ -101,11 +101,14 @@ class TransportCoordinator(
                 continue
             }
             val mtu = ble.frameMtu.value.coerceIn(64, 480)
-            val packets = repository.popOutbound(mtu.toUInt(), 8u)
+            val peersNow = ble.connectedPeerIds()
+            val packets = repository.popOutbound(mtu.toUInt(), 8u, peersNow)
             if (packets.isEmpty()) {
                 // Sleep cleanly until new outbound data/ACK arrives instead of polling SQLite at 3 Hz.
                 withTimeoutOrNull(20_000) { repository.outboundSignal.first() }
             } else {
+                val jitterMs = packets.firstOrNull { it.frameIndex == 0u }?.jitterDelayMs?.toLong() ?: 0L
+                if (jitterMs > 0L) delay(jitterMs)
                 ble.send(packets)
             }
         }
@@ -117,10 +120,13 @@ class TransportCoordinator(
                 wifi.activeLinks.first { it > 0 || !_running.value }
                 continue
             }
-            val packets = repository.popOutbound(32_768u, 24u)
+            val peersNow = wifi.connectedPeerIds()
+            val packets = repository.popOutbound(32_768u, 24u, peersNow)
             if (packets.isEmpty()) {
                 withTimeoutOrNull(20_000) { repository.outboundSignal.first() }
             } else {
+                val jitterMs = packets.firstOrNull { it.frameIndex == 0u }?.jitterDelayMs?.toLong() ?: 0L
+                if (jitterMs > 0L) delay(jitterMs)
                 wifi.send(packets)
             }
         }
