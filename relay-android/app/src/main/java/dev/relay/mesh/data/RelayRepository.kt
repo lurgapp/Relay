@@ -121,7 +121,15 @@ class RelayRepository(private val context: Context) {
     }
 
     suspend fun initIdentity(nickname: String): IdentityInfo {
-        val info = onEngine { it.initIdentity(nickname) }
+        val info = onEngine { engine ->
+            val masterKey = HardwareKeystore.loadOrCreateMasterKey(context)
+            try {
+                engine.unlockSession(masterKey)
+            } finally {
+                HardwareKeystore.zeroize(masterKey)
+            }
+            engine.initIdentity(nickname)
+        }
         _identity.value = info
         refreshChats()
         return info
@@ -199,7 +207,16 @@ class RelayRepository(private val context: Context) {
 
     fun hardwareSecurityBackend(): String = HardwareKeystore.backendLabel(context)
     suspend fun panicWipe() {
-        onEngine { it.panicWipe() }
+        onEngine { engine ->
+            engine.panicWipe()
+            File(context.filesDir, "relay/media").listFiles()?.forEach { it.delete() }
+            val freshKey = HardwareKeystore.rotateMasterKey(context)
+            try {
+                engine.unlockSession(freshKey)
+            } finally {
+                HardwareKeystore.zeroize(freshKey)
+            }
+        }
         _identity.value = null
         _chats.value = emptyList()
         _contacts.value = emptyList()

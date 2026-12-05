@@ -66,6 +66,24 @@ object HardwareKeystore {
         return createAndStoreWrappedKey(kekFile, secretKey)
     }
 
+    /**
+     * Cryptographically shreds the previous wrapped KEK and generates a fresh
+     * 32-byte hardware-wrapped master key. Used after panic wipe so old SQLite
+     * pages cannot be decrypted while allowing immediate profile re-creation.
+     */
+    @Synchronized
+    fun rotateMasterKey(context: Context): ByteArray {
+        val base = File(context.filesDir, "relay").apply { mkdirs() }
+        val kekFile = File(base, KEK_FILE)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val secretKey = getOrCreateKeystoreKey(prefs)
+        if (kekFile.exists()) {
+            runCatching { kekFile.writeBytes(ByteArray(kekFile.length().toInt().coerceAtLeast(32))) }
+            kekFile.delete()
+        }
+        return createAndStoreWrappedKey(kekFile, secretKey)
+    }
+
     fun backendLabel(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_BACKEND, activeBackend.label) ?: activeBackend.label
