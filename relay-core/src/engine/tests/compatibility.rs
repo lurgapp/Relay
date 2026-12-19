@@ -175,7 +175,11 @@ fn noise_xx_negotiates_capabilities_and_guards_disappearing_messages() {
 
     // Regular text messaging still works seamlessly across versions.
     alice
-        .send_text_message(contact.direct_chat_id.clone(), "совместимое ЛС".into(), None)
+        .send_text_message(
+            contact.direct_chat_id.clone(),
+            "совместимое ЛС".into(),
+            None,
+        )
         .unwrap();
     exchange(&alice, &bob);
     let bob_msgs = bob.get_messages(contact.direct_chat_id, 20, None).unwrap();
@@ -242,7 +246,8 @@ fn qr_v1_v2_and_incompatible_version_handling() {
 
     // v1 group QR without `v=` parameter.
     let group_id = "0123456789abcdef0123456789abcdef";
-    let key_b64 = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [7u8; 32]);
+    let key_b64 =
+        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [7u8; 32]);
     let v1_group_qr = format!("relay://group?id={group_id}&key={key_b64}&name=LegacyGroup");
     let parsed_g_v1 = parse_group_qr(&v1_group_qr).unwrap();
     assert_eq!(parsed_g_v1.version, 1);

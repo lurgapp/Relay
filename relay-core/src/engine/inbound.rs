@@ -283,11 +283,9 @@ impl RelayEngine {
             return Ok(());
         }
         if future.ttl > 0 {
-            if let Err(error) = self.store_future_relay(
-                &future,
-                future.ttl.saturating_sub(1),
-                link_peer_id,
-            ) {
+            if let Err(error) =
+                self.store_future_relay(&future, future.ttl.saturating_sub(1), link_peer_id)
+            {
                 events.warn(format!("relay pool rejected a future packet: {error}"));
             }
             self.remember_seen(&future.packet_id);

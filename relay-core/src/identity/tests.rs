@@ -31,8 +31,9 @@ fn qr_roundtrip_and_tamper() {
         hex::encode(identity.x25519_public()),
         identity.created_at_ms
     );
-    legacy_env["signature"] =
-        serde_json::Value::String(hex::encode(identity.sign_bytes(signed_v1.as_bytes()).unwrap()));
+    legacy_env["signature"] = serde_json::Value::String(hex::encode(
+        identity.sign_bytes(signed_v1.as_bytes()).unwrap(),
+    ));
     let legacy_qr = format!(
         "{QR_PREFIX}{}",
         base64::Engine::encode(

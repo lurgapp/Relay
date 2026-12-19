@@ -208,10 +208,7 @@ pub fn encode_frame(packet_id: [u8; 16], offset: u32, total_len: u32, data: &[u8
 }
 
 pub fn decode_frame(bytes: &[u8]) -> Option<(FrameHeader, &[u8])> {
-    if bytes.len() < FRAME_OVERHEAD
-        || &bytes[..2] != FRAME_MAGIC
-        || !(1..=2).contains(&bytes[2])
-    {
+    if bytes.len() < FRAME_OVERHEAD || &bytes[..2] != FRAME_MAGIC || !(1..=2).contains(&bytes[2]) {
         return None;
     }
     let mut packet_id = [0u8; 16];

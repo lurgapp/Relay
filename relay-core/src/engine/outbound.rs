@@ -276,7 +276,8 @@ impl RelayEngine {
             if !connected_peers.is_empty() && target_peers.is_empty() {
                 continue;
             }
-            self.db.mark_relay_attempted(&packet.packet_id, effective_ttl)?;
+            self.db
+                .mark_relay_attempted(&packet.packet_id, effective_ttl)?;
             let jitter_delay_ms = crypto::random_jitter_ms(JITTER_MIN_MS, JITTER_MAX_MS);
             pending.push_back(PendingWirePacket {
                 stored: StoredPacket {

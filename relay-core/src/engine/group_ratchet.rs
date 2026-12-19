@@ -377,8 +377,7 @@ impl RelayEngine {
         let eph_public = PublicKey::from(&eph_secret);
         let members = self.db.chat_members(group_id)?;
         let mut member_wraps = Vec::new();
-        let chain_dist_payload =
-            Zeroizing::new(encode_chain_dist_payload(chain_index, chain_key));
+        let chain_dist_payload = Zeroizing::new(encode_chain_dist_payload(chain_index, chain_key));
         for member in &members {
             if member.user_id == me.user_id() {
                 continue;

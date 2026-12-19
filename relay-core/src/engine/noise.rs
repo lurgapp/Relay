@@ -1,8 +1,6 @@
 use snow::HandshakeState;
 
-use crate::codec::wire_codec::{
-    decode_noise_handshake_payload, encode_noise_handshake_payload,
-};
+use crate::codec::wire_codec::{decode_noise_handshake_payload, encode_noise_handshake_payload};
 use crate::crypto;
 use crate::error::{RelayError, Result};
 use crate::identity::Identity;

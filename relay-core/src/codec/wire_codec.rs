@@ -1,8 +1,8 @@
 use crate::crypto;
 use crate::error::{RelayError, Result};
 use crate::models::{
-    now_ms, CryptoMode, DecodedWirePacket, FutureTransitPacket, MeshPacket, PacketHeader,
-    WireKind, CURRENT_WIRE_VERSION, MAX_PACKET_BYTES, WIRE_MAGIC,
+    now_ms, CryptoMode, DecodedWirePacket, FutureTransitPacket, MeshPacket, PacketHeader, WireKind,
+    CURRENT_WIRE_VERSION, MAX_PACKET_BYTES, WIRE_MAGIC,
 };
 
 use super::{TlvReader, TlvWriter};
@@ -236,11 +236,15 @@ pub fn decode_wire_packet(bytes: &[u8]) -> Result<DecodedWirePacket> {
         }
         if let Some(expected_len) = future_fields.payload_len {
             if payload_vec.len() != expected_len as usize {
-                return Err(RelayError::protocol("future packet payload length mismatch"));
+                return Err(RelayError::protocol(
+                    "future packet payload length mismatch",
+                ));
             }
         }
         if !crypto::is_valid_padding_bucket(payload_vec.len()) {
-            return Err(RelayError::protocol("future packet has invalid size bucket"));
+            return Err(RelayError::protocol(
+                "future packet has invalid size bucket",
+            ));
         }
         return Ok(DecodedWirePacket::FutureTransit(FutureTransitPacket {
             wire_version: future_fields.wire_version,
