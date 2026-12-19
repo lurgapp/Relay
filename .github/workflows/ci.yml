@@ -38,11 +38,26 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: android-actions/setup-android@v4.0.4
       - uses: gradle/actions/setup-gradle@v4
-      - name: Assemble
-        run: ./gradlew :app:assembleDebug --no-daemon
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: relay-core
+      - name: Install Android NDK
+        run: sdkmanager "ndk;26.1.10909125"
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build native libraries and verify UniFFI bindings
+        run: |
+          NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
+          ANDROID_NDK_HOME="$NDK" ./scripts/build-android.sh
+          git diff --exit-code relay-android/app/src/main/java/dev/relay/mesh/core/relay_core.kt
+      - name: Unit tests and debug assemble
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
         working-directory: relay-android
 
   website:

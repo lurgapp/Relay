@@ -4,8 +4,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE="$ROOT/relay-core"
 ANDROID="$ROOT/relay-android"
-SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/storage/AndroidSdk}}"
-NDK="${ANDROID_NDK_HOME:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "${ANDROID_NDK_HOME:-}" && ( -z "$SDK" || ! -d "$SDK" ) ]]; then
+  echo "Android SDK not found. Set ANDROID_HOME or ANDROID_SDK_ROOT (or ANDROID_NDK_HOME directly)." >&2
+  exit 1
+fi
+NDK="${ANDROID_NDK_HOME:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1 || true)}"
 
 if [[ -z "${NDK:-}" || ! -d "$NDK" ]]; then
   echo "Android NDK not found. Set ANDROID_NDK_HOME." >&2
