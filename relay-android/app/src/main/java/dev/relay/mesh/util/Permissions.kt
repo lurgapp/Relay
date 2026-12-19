@@ -19,7 +19,6 @@ fun requiredMeshPermissions(): Array<String> {
         result += Manifest.permission.NEARBY_WIFI_DEVICES
         result += Manifest.permission.POST_NOTIFICATIONS
     }
-    result += Manifest.permission.RECORD_AUDIO
     return result.distinct().toTypedArray()
 }
 

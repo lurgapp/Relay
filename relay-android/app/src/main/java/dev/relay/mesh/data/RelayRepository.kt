@@ -16,6 +16,7 @@ import dev.relay.mesh.core.OutboundPacket
 import dev.relay.mesh.core.PeerReputationInfo
 import dev.relay.mesh.core.QrInspection
 import dev.relay.mesh.core.RelayEngine
+import dev.relay.mesh.core.RelayException
 import dev.relay.mesh.core.RelayStats
 import dev.relay.mesh.security.HardwareKeystore
 import dev.relay.mesh.service.MessageNotifications
@@ -267,19 +268,15 @@ class RelayRepository(private val context: Context) {
     }
 
     suspend fun sendText(chatId: String, text: String, replyTo: String?): Message {
-        val message = onEngine { it.sendTextMessage(chatId, text, replyTo) }
-        mergeMessages(listOf(message))
-        refreshChats()
-        notifyOutbound()
-        return message
+        val message = runCatching { onEngine { it.sendTextMessage(chatId, text, replyTo) } }
+            .onFailure { if (it is RelayException.SessionMissing) notifyOutbound() }.getOrThrow()
+        mergeMessages(listOf(message)); refreshChats(); notifyOutbound(); return message
     }
 
     suspend fun sendMedia(chatId: String, path: String, type: MediaType, chunkSize: UInt = 4096u): Message {
-        val message = onEngine { it.sendMediaMessageChunked(chatId, path, type, chunkSize) }
-        mergeMessages(listOf(message))
-        refreshChats()
-        notifyOutbound()
-        return message
+        val message = runCatching { onEngine { it.sendMediaMessageChunked(chatId, path, type, chunkSize) } }
+            .onFailure { if (it is RelayException.SessionMissing) notifyOutbound() }.getOrThrow()
+        mergeMessages(listOf(message)); refreshChats(); notifyOutbound(); return message
     }
 
     suspend fun popOutbound(

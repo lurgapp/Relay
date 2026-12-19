@@ -174,14 +174,22 @@ class ChatViewModel(
         _replyTo.value = message
     }
 
-    fun sendText(text: String) {
+    fun sendText(text: String, onSessionMissing: (String) -> Unit = {}) {
         val value = text.trim()
         if (value.isEmpty()) return
         val reply = _replyTo.value?.id
         _replyTo.value = null
         viewModelScope.launch {
             runCatching { repository.sendText(chatId, value, reply) }
-                .onFailure { _error.value = it.message ?: "Сообщение не отправлено" }
+                .onFailure { error ->
+                    if (error is RelayException.SessionMissing) {
+                        _replyTo.value = _replyTo.value ?: reply?.let { id -> messages.value.firstOrNull { it.id == id } }
+                        _error.value = "Устанавливается защищённая сессия… Попробуйте через пару секунд"
+                        onSessionMissing(value)
+                    } else {
+                        _error.value = error.message ?: "Сообщение не отправлено"
+                    }
+                }
         }
     }
 
@@ -189,7 +197,13 @@ class ChatViewModel(
         viewModelScope.launch {
             _sending.value = true
             runCatching { repository.sendMedia(chatId, path, type, chunkSize) }
-                .onFailure { _error.value = it.message ?: "Медиа не отправлено" }
+                .onFailure { error ->
+                    _error.value = if (error is RelayException.SessionMissing) {
+                        "Устанавливается защищённая сессия… Попробуйте через пару секунд"
+                    } else {
+                        error.message ?: "Медиа не отправлено"
+                    }
+                }
             _sending.value = false
         }
     }

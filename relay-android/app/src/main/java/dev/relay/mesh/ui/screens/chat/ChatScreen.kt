@@ -167,7 +167,11 @@ fun ChatScreen(
         if (body.isNotBlank()) {
             val keepImeOpen = imeVisible
             Haptics.click(view)
-            vm.sendText(body)
+            vm.sendText(body) { unsent ->
+                if (inputState.text.isBlank()) {
+                    inputState.edit { append(unsent) }
+                }
+            }
             inputState.clearText()
             if (keepImeOpen) {
                 inputFocus.requestFocus()

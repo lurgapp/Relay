@@ -53,7 +53,7 @@ import dev.relay.mesh.util.Haptics
 import dev.relay.mesh.util.hasBluetoothPermissions
 import dev.relay.mesh.util.requiredMeshPermissions
 
-private const val BROADCAST_CHAT_ID = "broadcast"
+private const val BROADCAST_CHAT_ID = "nearby"
 
 @Composable
 fun ChatsScreen(

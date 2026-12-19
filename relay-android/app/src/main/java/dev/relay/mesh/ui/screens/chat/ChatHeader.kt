@@ -53,6 +53,7 @@ import dev.relay.mesh.core.Contact
 import dev.relay.mesh.ui.components.LocalPulseDot
 import dev.relay.mesh.ui.components.MeshAvatar
 import dev.relay.mesh.ui.components.formatAutoDeleteShort
+import dev.relay.mesh.ui.screens.chats.nodeWord
 import dev.relay.mesh.ui.theme.LocalRelayColors
 import dev.relay.mesh.util.Haptics
 
@@ -110,12 +111,12 @@ internal fun ChatHeader(
                 }
                 Text(
                     text = when (kind) {
-                        ChatKind.BROADCAST -> "$peerCount узла • радиус 2 прыжка"
+                        ChatKind.BROADCAST -> "$peerCount ${nodeWord(peerCount)} • радиус 2 прыжка"
                         ChatKind.GROUP -> "${participantLabel(nearbyMembers)} рядом"
-                        ChatKind.DIRECT -> "в радиусе • 1 прыжок (BLE)"
+                        ChatKind.DIRECT -> if (peerCount > 0) "личный чат • $peerCount ${nodeWord(peerCount)} рядом" else "ожидание узлов рядом"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (kind == ChatKind.GROUP && nearbyMembers == 0) colors.muted else colors.accent,
+                    color = if ((kind == ChatKind.GROUP && nearbyMembers == 0) || (kind == ChatKind.DIRECT && peerCount == 0)) colors.muted else colors.accent,
                 )
             }
         }
