@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a0d0c">
-  <meta name="description" content="Relay — офлайн mesh-мессенджер для Android. Сообщения идут напрямую по Bluetooth LE и Wi-Fi Direct. Без интернета, серверов и аккаунтов.">
+  <meta name="description" content="Relay — офлайн mesh-мессенджер для Android. Переписка, голосовые и фото напрямую по Bluetooth LE. Без интернета, серверов и аккаунтов.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Relay — связь без интернета">
-  <meta property="og:description" content="Децентрализованный офлайн-мессенджер. Rust, UniFFI, Jetpack Compose, BLE и Wi-Fi Direct.">
+  <meta property="og:description" content="Открытый офлайн-мессенджер для Android. Rust, UniFFI, Jetpack Compose и Bluetooth LE.">
   <meta property="og:url" content="https://relay.lurg.pro/">
   <meta property="og:image" content="https://relay.lurg.pro/assets/chat.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -39,9 +39,9 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="status-dot"></span> Offline mesh messenger</p>
-          <h1>Связь, которая работает без сети.</h1>
-          <p class="lead">Relay передаёт сообщения напрямую между устройствами — по Bluetooth LE и Wi-Fi Direct. Без интернета, серверов, SIM-карт и регистрации.</p>
+          <p class="eyebrow"><span class="status-dot"></span> OPEN SOURCE · ANDROID · OFFLINE MESH</p>
+          <h1>Мессенджер, который работает, когда интернета нет.</h1>
+          <p class="lead">Переписка, голосовые и фото напрямую по Bluetooth — без серверов, SIM-карт и регистрации.</p>
           <div class="hero-actions">
             <a class="button" id="download-hero" href="/download/relay-latest.apk">
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -49,6 +49,12 @@
             </a>
             <a class="quiet-link" href="https://github.com/lurgapp/Relay" rel="noopener">Смотреть код <span aria-hidden="true">↗</span></a>
           </div>
+          <p class="release-line">
+            <span>0 серверов</span><span class="dot">·</span>
+            <span>0 трекеров</span><span class="dot">·</span>
+            <span>E2E-шифрование (Noise_XX)</span><span class="dot">·</span>
+            <span>StrongBox/TEE</span>
+          </p>
           <p class="release-line">
             <span>Android 8.0+</span><span class="dot">·</span>
             <span id="version">1.8.0</span><span class="dot">·</span>
@@ -76,7 +82,7 @@
       </div>
       <div class="wrap hero-foot">
         <div><strong>0</strong><span>серверов в пути</span></div>
-        <div><strong>2</strong><span>радиоканала</span></div>
+        <div><strong>BLE</strong><span>активный транспорт</span></div>
         <div><strong>150 МБ</strong><span>буфер ретрансляции</span></div>
         <div><strong>∞</strong><span>встреч без интернета</span></div>
       </div>
@@ -93,7 +99,7 @@
           <article class="step">
             <span class="step-number">01</span>
             <h3>Найдитесь рядом</h3>
-            <p>Bluetooth LE обнаруживает узлы в радиусе. Компактный маяк содержит хеш узла и флаг наличия исходящих пакетов.</p>
+            <p>Bluetooth LE обнаруживает узлы в радиусе. Анонимный маяк содержит только случайный временный <code>route_id</code> — без имени устройства, хеша и метаданных.</p>
           </article>
           <article class="step">
             <span class="step-number">02</span>
@@ -142,8 +148,8 @@
           </article>
           <article class="feature">
             <div class="feature-icon">↯</div>
-            <h3>Wi-Fi Direct для медиа</h3>
-            <p>Фото и файлы режутся на 32-килобайтные чанки и ускоряются через P2P, когда BLE-очередь становится большой.</p>
+            <h3>Транспорт: Bluetooth LE</h3>
+            <p>Основной канал сейчас — Bluetooth LE с фрагментацией чанков по 4 КиБ и проверкой SHA-256. Wi-Fi Direct поддерживается в пассивном режиме и пока не запускается автоматически из UI.</p>
           </article>
         </div>
       </div>

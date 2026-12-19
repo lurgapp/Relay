@@ -12,13 +12,11 @@ relay-android Kotlin/Compose нативный клиент, BLE, Wi-Fi Direct, U
 
 **Сайт и загрузка:** [relay.lurg.pro](https://relay.lurg.pro) · **Релизы:** [GitHub Releases](https://github.com/lurgapp/Relay/releases)
 
-Проект собран и проверен в этом репозитории:
+Проект проверен тестами в этом репозитории (`v1.8.0`):
 
-- `cargo test` — 13 тестов протокола (Noise, ACK, группы, медиа, фрагментация,
-  store-carry-forward, двухпрыжковый broadcast).
-- `./gradlew :app:assembleDebug` — APK собирается.
-- APK запускался на Android 15 / API 35: онбординг, создание Ed25519/X25519
-  ключей, отправка сообщения в «Локальный эфир», QR-экран, foreground service.
+- `cargo test --all-targets` (`relay-core`) — **53 теста** (Noise_XX, TLV-совместимость, `FutureTransitPacket`, ACK, группы с Hash Ratchet, медиа, фрагментация, store-carry-forward, квоты `relay_pool`, SQLCipher + rekey, `.relaybackup`, disappearing messages, `REVOKE_MSG`, cross-signing ротация и отзыв ключей).
+- `./gradlew :app:testDebugUnitTest` (`relay-android`) — **12 unit-тестов** (`RichTextParserTest`, `UpdateVerifierTest`).
+- Подписанный релизный APK собирается через GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) под `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 
 ## Экраны
 
@@ -26,64 +24,62 @@ relay-android Kotlin/Compose нативный клиент, BLE, Wi-Fi Direct, U
 | --- | --- | --- | --- |
 | ![Онбординг](docs/screenshots/onboarding.png) | ![Чаты](docs/screenshots/chats.png) | ![Чат](docs/screenshots/chat.png) | ![QR](docs/screenshots/qr.png) |
 
-## Что уже работает
+## Что работает прямо сейчас (`v1.8.0`)
 
 | Область | Реализация |
 | --- | --- |
-| Идентичность | Ed25519 подпись + X25519 DH, ключи генерируются локально, QR с подписью |
-| Пакеты | bincode wire format, Ed25519-подпись, Hashcash PoW, TTL, expiry |
-| Транспорт | BLE GATT central/server, Wi-Fi Direct TCP, MTU-фрагментация по смещениям |
-| Приватность | одноразовый X25519 `routing_tag` на каждый пакет, скрывает получателя |
-| Сессии | Noise_XX + ChaCha20-Poly1305; bootstrap-режим до завершения рукопожатия |
-| Группы | Sender Key, доставка ключа pairwise, шифрование `GroupText` |
-| Медиа | WebP/AAC на клиенте; чанки 4 КиБ (BLE) или 32 КиБ (Wi-Fi), SHA-256, сборка и освобождение чанков |
-| Доставка | durable outbox → один ACK от адресата → две галочки |
-| Ретрансляция | `relay_pool` с квотой 150 МиБ, TTL 2 для «Локального эфира» |
-| Анти-спам | Bloom-фильтр packet_id, PoW, token bucket, SQLite unique replay guard |
-| UI | Compose Material You/AMOLED, spring-анимации, swipe-reply, голосовые с lock |
-| Обновления | `/update.json`, проверка SHA-256, FileProvider, установщик, WorkManager + SSE push |
+| Идентичность и ключи | Ed25519 + X25519, QR `relay://peer?v=2&…` (совместимость с `v1`), cross-signing ротация (`KeyRotationCert`) и оффлайн-ключ экстренного отзыва (`relay://revoke-key/v1/…`) |
+| Хранилище | Android Keystore (`StrongBox` / `TEE`), полное шифрование БД `SQLCipher` (`bundled-sqlcipher-vendored-openssl`), шифрование секретных полей (`RKE1`), `Zeroizing<T>` в RAM, `panicWipe` с ротацией ключа |
+| Протокол | Тегированный TLV-кодек (`wire_version = 2`, `relay-core/src/codec/`), `FutureTransitPacket` (прозрачная ретрансляция новых версий), согласование `capabilities` в `Noise_XX` |
+| Транспорт | BLE GATT central/server (основной активный транспорт; маяк без метаданных пользователя: случайный `route_id`, флаги = 0), пассивный Wi-Fi Direct TCP (`47471`), MTU-фрагментация `"RF"` по смещениям |
+| Приватность и трафик | Одноразовый X25519 `routing_tag`, ISO/IEC 7816-4 padding (`256..65536` Б), случайный джиттер `50–400 мс`, адаптивный BLAKE3 PoW (`14–20` бит) |
+| Сессии (1-на-1) | `Noise_XX_25519_ChaChaPoly_BLAKE2s`; строгая изоляция рукопожатия (прикладные кадры не отправляются по `Bootstrap`) |
+| Группы | QR-приглашения `relay://group?v=2&…`, `ChaCha20-Poly1305` + **Symmetric Hash Ratchet** (`BLAKE3_KDF`, пропущенные ключи до 512), ротация эпох, выход и удаление создателем |
+| Эфемерность и отзыв | Исчезающие сообщения (`ttl_after_read_sec`, старт по прочтению + `READ_RECEIPT`) и криптографический отзыв сообщений (`REVOKE_MSG`) с вычищением `relay_pool` |
+| Бэкапы | Зашифрованный оффлайн-контейнер `.relaybackup` (`Argon2id` + `zstd` + `ChaCha20-Poly1305`), восстановление с экрана онбординга |
+| Медиа | Фото (WebP ≤ 960 px) и голосовые (AAC-LC 16 кбит/с, волна, lock, `1×/1.5×/2×`), чанки `4 КиБ`, проверка SHA-256 и атомарная сборка |
+| Доставка и ретрансляция | Durable outbox → криптографический ACK → 2 галочки; `relay_pool` **150 МиБ** с квотой **5% (7.5 МиБ)** на `sender_key`/`routing_tag`, K-disjoint spray (`K = 3`) по репутации соседей |
+| Анти-спам | Bloom-фильтр `packet_id`, персистентный `seen_packets`, token bucket на отправителя и линк, адаптивный PoW |
+| UI и уведомления | Compose Material 3 / AMOLED, локальные `MessagingStyle` уведомления с Direct Reply, диагностика эфира, inline-форматирование (`**жирный**`, `*курсив*`, `` `моно` ``, `||спойлер||`), свайпы в стиле Telegram |
+| Обновления | Ручная проверка `relay.lurg.pro/update.json` (фон отключён по умолчанию для приватности IP), проверка подписи **Ed25519** + **SHA-256**, `FileProvider` |
 
 ## Структура монорепозитория
 
 ```
 Relay/
-├── relay-core/
+├── relay-core/               Rust + UniFFI
 │   ├── Cargo.toml
 │   ├── uniffi.toml
 │   └── src/
 │       ├── lib.rs            UniFFI scaffolding
-│       ├── models.rs         wire-формат, FFI-модели, фрагментация
-│       ├── identity.rs       Ed25519/X25519, QR-пейлоад
-│       ├── crypto.rs         AEAD, HKDF, Noise, PoW, SHA-256
-│       ├── db.rs             SQLite, outbox, relay_pool, медиа-чанки
-│       ├── engine.rs         RelayEngine и весь протокол
+│       ├── backup.rs         .relaybackup (Argon2id + zstd + ChaCha20-Poly1305)
+│       ├── crypto.rs         AEAD, HKDF, BLAKE3 KDF/PoW, padding, RKE1, SHA-256
 │       ├── error.rs          типизированные ошибки через FFI
+│       ├── group.rs          групповые QR и валидация
+│       ├── codec/            TLV-кодек (wire, envelope, cert, group, backup)
+│       ├── db/               SQLCipher, outbox, relay_pool, группы, бэкапы, репутация
+│       ├── engine/           RelayEngine (noise, inbound, outbound, ratchet, revoke, tests/)
+│       ├── identity/         Ed25519/X25519, cross-signing, revocation, QR v1/v2
+│       ├── models/           доменные и wire-модели, capabilities
 │       └── bin/uniffi-bindgen.rs
-├── relay-android/
-│   ├── app/src/main/java/dev/relay/mesh/
-│   │   ├── core/relay_core.kt        сгенерированные UniFFI-биндинги
-│   │   ├── data/RelayRepository.kt   единственная точка вызова Rust (Dispatchers.IO)
-│   │   ├── transport/BleTransport.kt
-│   │   ├── transport/WifiDirectTransport.kt
-│   │   ├── transport/TransportCoordinator.kt
-│   │   ├── service/MeshForegroundService.kt
-│   │   ├── media/MediaPipeline.kt
-│   │   ├── media/VoiceRecorder.kt
-│   │   └── ui/...
-│   └── app/src/main/jniLibs/         .so для arm64-v8a, armeabi-v7a, x86_64
-├── website/                 статический сайт relay.lurg.pro
-├── server/                  SSE-уведомления о релизах
-├── deploy/nginx.relay.conf
-├── scripts/
-│   ├── build-android.sh
-│   └── publish-release.sh
-├── docs/ARCHITECTURE.md
-├── docs/PROTOCOL.md
-├── docs/SECURITY.md
-├── docs/AUTO_UPDATES.md
-├── docs/RELEASE.md
+├── relay-android/            Kotlin / Jetpack Compose (Android 8.0+ / API 26–35)
+│   └── app/src/main/java/dev/relay/mesh/
+│       ├── core/relay_core.kt        сгенерированные UniFFI-биндинги
+│       ├── data/                     RelayRepository и FFI-очередь (Dispatchers.IO)
+│       ├── security/                 HardwareKeystore (StrongBox / TEE)
+│       ├── transport/                Ble* (discovery, GATT client/server, registry), WifiDirectTransport
+│       ├── service/                  MeshForegroundService и локальные уведомления
+│       ├── media/                    MediaPipeline (WebP), VoiceRecorder (AAC-LC)
+│       ├── update/                   проверка Ed25519 + SHA-256, WorkManager, SSE
+│       └── ui/                       Compose-экраны, компоненты, ViewModel, темы
+├── website/                  статический сайт relay.lurg.pro
+├── server/                   SSE-сервис уведомлений о новых релизах APK (не релей сообщений!)
+├── scripts/                  build-android.sh, openssl-perl-wrapper.sh, publish-release.sh
+├── docs/                     ARCHITECTURE.md, PROTOCOL.md, SECURITY.md, AUTO_UPDATES.md, RELEASE.md
 └── README.md
 ```
+
+Примечание: `relay-android/app/src/main/jniLibs/` не хранится в git (в `.gitignore`) и собирается детерминированно скриптом `./scripts/build-android.sh` (локально и в CI).
 
 ## Быстрый старт
 
@@ -133,25 +129,20 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Обновления
 
-Приложение проверяет `https://relay.lurg.pro/update.json`, скачивает только
-APK с совпадающим SHA-256 и отдаёт его системному установщику. Настройки →
-«Обновления». Уведомления о новых версиях приходят через foreground-service
-SSE-канал и WorkManager; FCM и аккаунты не используются.
+По умолчанию фоновых сетевых соединений с `relay.lurg.pro` **нет** (IP не раскрывается без действия пользователя). Проверка обновлений запускается вручную в Настройках → «Обновления» (фоновый SSE-канал и `WorkManager` включаются только отдельным переключателем). Клиент проверяет подпись `Ed25519` манифеста `update.json` встроенным ключом (`UpdateVerifier.kt`) **до** загрузки APK и повторно сверяет SHA-256 после скачивания.
 
 Публикация: [`scripts/publish-release.sh`](scripts/publish-release.sh) и
 [`docs/AUTO_UPDATES.md`](docs/AUTO_UPDATES.md).
 
-## Ограничения (осознанные)
+## Ограничения и статус (осознанные)
 
-- Это не audited messenger. Протокол и код — рабочая база, а не замена Signal.
-- Нет истории переписки на новом устройстве и нет ротации ключей после
-  компрометации. Идентичность хранится в приватном каталоге приложения.
-- Android ограничивает BLE-рекламу и фоновую работу; конкретные OEM-прошивки
-  могут агрессивно убивать foreground service.
-- Wi-Fi Direct и BLE нельзя проверить в CI; транспортные тесты ядра
-  эмулируют радиоканал через байты. APK проверен на эмуляторе API 35.
-- Групповой Sender Key в этой версии общий на эпоху, а не полноценная
-  ratchet-схема каждого отправителя.
+- **Независимого внешнего аудита не было.** Код и протокол — рабочая база для локальной связи, а не замена Signal.
+- **Только Android** (API 26–35). iOS, Desktop и Web-клиентов пока нет (ядро `relay-core` платформонезависимо).
+- **Wi-Fi Direct пока в пассивном режиме:** программный апгрейд `requestWifiUpgrade()` не подключён в UI (чтобы не вызывать непрошеные системные диалоги Android), поэтому основной транспорт сейчас — Bluetooth LE, а отправка медиа идёт чанками по `4 КиБ`.
+- **Произвольные файлы не выведены в UI:** ядро поддерживает `MediaType::File` до `64 МиБ`, но на экране чата сейчас доступны только фото и голосовые.
+- **Фон и дальность:** duty-cycle сканирование BLE при выключенном экране экономит батарею, но короткие встречи в кармане могут пропускаться; OEM-прошивки способны агрессивно останавливать foreground service.
+- **Транзит будущих версий (`FutureTransitPacket`):** пакеты с `wire_version > 2` принимаются в `relay_pool` без проверки подписи и PoW (ограничены `TTL <= 16`, rate limit линка и вытесняются первыми при нехватке места).
+- **Нет NACK** / выборочной повторной передачи битых медиа-чанков; для больших динамических групп в планах MLS.
 
 ## Документация
 

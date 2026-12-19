@@ -1,7 +1,10 @@
-# Relay Wire Protocol v1
+# Relay Wire Protocol v2 (`wire_version = 2`)
 
-Все числа big-endian там, где это указано. Основной пакет сериализуется
-`bincode` (little-endian, fixint). Размер ограничен 1 МиБ.
+Основной пакет сериализуется версионно-безопасным тегированным TLV-кодеком
+(`relay-core/src/codec/`: `wire_codec`, `envelope_codec`, `cert_codec`,
+`group_codec`, `backup_codec`), совместимым по пропуску неизвестных полей между
+версиями клиента. Заголовок конверта начинается с магии `RLY1`. Размер пакета
+ограничен 1 МиБ (`MAX_PACKET_BYTES`).
 
 ## 1. Packet
 
@@ -10,14 +13,14 @@ MeshPacket {
   header: PacketHeader,
   payload: Vec<u8>,        // зашифрованный Envelope либо подписанный plaintext
   ttl: u8,                 // НЕ входит в подпись, уменьшается ретранслятором
-  signature: [u8;64],      // Ed25519 над b"RLY1" + header + payload
+  signature: [u8;64],      // Ed25519 над b"RLY1" + TLV(header) + payload
   pow_nonce: u64,
 }
 ```
 
 ```
 PacketHeader {
-  version: u8 = 1,
+  wire_version: u8 = 2,    // CURRENT_WIRE_VERSION = 2
   kind: WireKind u8,
   packet_id: [u8;16],      // UUIDv4, replay key
   sender_id: String,       // hex(ed25519_public)
@@ -27,15 +30,15 @@ PacketHeader {
   recipient_tag: [u8;16],
   created_at_ms: i64,
   expires_at_ms: i64,
-  crypto: CryptoMode,      // 0 bootstrap, 1 Noise, 2 signed-cleartext, 3 group-key
-  nonce: [u8;12],          // bootstrap AEAD nonce
-  payload_len: u32,        // длина ciphertext
+  crypto: CryptoMode,      // 0 bootstrap (только NoiseHandshake), 1 Noise, 2 signed-cleartext, 3 group-key
+  nonce: [u8;12],          // AEAD nonce / префикс Noise nonce
+  payload_len: u32,        // длина выровненного payload/ciphertext
 }
 ```
 
-`PacketHeader.payload_len` участвует в AAD и подписи. Для ChaCha20-Poly1305 и
-Noise ciphertext всегда длиннее plaintext на 16 байт, поэтому sender заполняет
-длину до шифрования.
+Узлы с более старой прошивкой при встрече `wire_version > CURRENT_WIRE_VERSION`
+декодируют базовые поля как `FutureTransitPacket` и ретранслируют пакет в
+неизменном виде (с проверкой `TTL <= 16`, дедупликации и лимита линка).
 
 ### WireKind
 
@@ -53,11 +56,14 @@ Noise ciphertext всегда длиннее plaintext на 16 байт, поэ�
 | 9 | DELETE_CHAT | 0 |
 | 10 | KEY_ROTATION | 0 |
 | 11 | KEY_REVOCATION | 0 |
+| 12 | REVOKE_MSG | 0 |
+| 13 | READ_RECEIPT | 0 |
+| 14 | SET_AUTO_DELETE | 0 |
 
 `recipient_tag`:
 
 - обычный пакет — первые 16 байт `BLAKE3::keyed_hash(ECDH(ephemeral, recipient_x), "relay ephemeral routing tag v1")`;
-- broadcast — константа `RELAY-NEARBY-v01`;
+- broadcast, `KeyRevocation`, `RevokeMessage` — константа `RELAY-NEARBY-v01`;
 - `GROUP_MESSAGE` — открытый 16-байтовый `group_id` (для фильтрации на узлах без раскрытия состава и содержимого).
 
 `expires_at_ms` не даёт пакету жить в чужом relay pool дольше 48 часов, для
@@ -133,21 +139,22 @@ I → R: Noise msg 3
 ```
 
 Все три сообщения едут как `WireKind::NoiseHandshake` внутри bootstrap-конверта.
-После `into_transport_mode()` приложение шлёт ACK на handshake-сообщения; это
-позволяет удалить их из outbox и не пересылать рукопожатие вечно. В отсутствие
-сессии сообщения всё равно доставляются bootstrap-ключом, поэтому мессенджер не
-теряет сообщения, пока идёт рукопожатие.
+В сообщениях 2 и 3 стороны обмениваются TLV-полезной нагрузкой с `wire_version`
+и битовой маской возможностей `capabilities: u32` (`CAP_TEXT`, `CAP_MEDIA_CHUNKS`,
+`CAP_GROUP_RATCHET`, `CAP_DISAPPEARING`, `CAP_REVOKE`).
+После `into_stateless_transport_mode()` приложение шлёт ACK на handshake-сообщение 3
+уже в `TransportState`. До завершения рукопожатия прикладные пакеты (`TEXT`,
+`MEDIA`, `ACK` и др.) по `Bootstrap` **не отправляются** (`SessionMissing`) и
+отбрасываются при приёме и ретрансляции.
 
-## 6. QR identity
+## 6. QR-форматы и ссылки
 
-```
-relay://id/v1/<base64url(JSON)>
-```
+- Личный контакт (`v=2`, текущий): `relay://peer?v=2&...` (содержит ник, ключи `Ed25519`/`X25519`, опционально `revocation_public_key`, `capabilities` и подпись `Ed25519`).
+- Обратная совместимость с `v1`: `relay://id/v1/<base64url(JSON)>` (`LEGACY_V1_CAPABILITIES`).
+- Приватная группа (`v=2`, текущий): `relay://group?v=2&id=<hex>&key=<base64>&name=<urlencoded>&creator=<hex>` (поддерживается и ссылка без `v=` как `v=1`).
+- Оффлайн-ключ экстренного отзыва: `relay://revoke-key/v1/...`.
 
-JSON: `{ v, nickname, ed25519_public_key(hex), x25519_public_key(hex),
-created_at_ms, signature(hex) }`.
-
-Подпись: Ed25519 над
+Подпись идентичности v1: Ed25519 над
 
 ```
 relay-identity-v1|<nickname>|<hex ed>|<hex x>|<created_at_ms>
@@ -156,7 +163,7 @@ relay-identity-v1|<nickname>|<hex ed>|<hex x>|<created_at_ms>
 ## 7. PoW
 
 ```
-BLAKE3("relay-pow-v1" || bincode(header) || BLAKE3(payload) ||
+BLAKE3("relay-pow-v1" || TLV(header) || BLAKE3(payload) ||
        signature || pow_nonce_be)
 ```
 
