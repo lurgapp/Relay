@@ -1,0 +1,342 @@
+/* Interactive AMOLED phone mockup (pure HTML/CSS) */
+.phone-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.phone-frame {
+  position: relative;
+  width: min(100%, 336px);
+  border-radius: 44px;
+  padding: 10px;
+  background: linear-gradient(180deg, #1b1b1f 0%, #0d0d10 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+.phone-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 468px;
+  border-radius: 35px;
+  overflow: hidden;
+  background: #000000;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Status bar with airplane mode */
+.phone-status {
+  position: relative;
+  z-index: 3;
+  height: 44px;
+  padding: 10px 22px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--white);
+  background: #000000;
+}
+.phone-island {
+  position: absolute;
+  left: 50%;
+  top: 11px;
+  transform: translateX(-50%);
+  width: 82px;
+  height: 22px;
+  border-radius: 999px;
+  background: #09090b;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.status-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--white);
+}
+.status-icons .icon-plane { color: var(--accent); }
+.battery {
+  position: relative;
+  width: 21px;
+  height: 10.5px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  padding: 1.5px;
+}
+.battery::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  top: 2.5px;
+  width: 1.6px;
+  height: 4px;
+  border-radius: 0 2px 2px 0;
+  background: rgba(255, 255, 255, 0.45);
+}
+.battery i {
+  display: block;
+  width: 78%;
+  height: 100%;
+  border-radius: 1.5px;
+  background: var(--white);
+}
+
+/* Telegram-like frosted chat header */
+.chat-header {
+  position: relative;
+  z-index: 2;
+  padding: 8px 16px 11px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  background: rgba(10, 10, 12, 0.8);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--line);
+}
+.chat-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--white);
+  background: #1c1c21;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+.chat-peer { min-width: 0; flex: 1; }
+.chat-peer strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--white);
+}
+.chat-peer span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-peer span.is-relay { color: var(--accent); }
+.chat-lock {
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Chat messages */
+.chat-thread {
+  flex: 1;
+  padding: 14px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: #000000;
+}
+.chat-thread::-webkit-scrollbar { display: none; }
+
+.chat-day {
+  align-self: center;
+  margin-bottom: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.msg {
+  max-width: 84%;
+  padding: 8px 11px 7px;
+  border-radius: 17px;
+  font-size: 13.5px;
+  line-height: 1.38;
+  letter-spacing: -0.01em;
+  transform-origin: bottom center;
+  opacity: 0;
+  transform: translateY(14px) scale(0.9);
+  transition: opacity 320ms var(--ease-apple), transform 460ms var(--ease-spring);
+}
+.msg.is-in { opacity: 1; transform: translateY(0) scale(1); }
+
+.msg-in {
+  align-self: flex-start;
+  background: #141417;
+  color: var(--text);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom-left-radius: 5px;
+  transform-origin: bottom left;
+}
+.msg-out {
+  align-self: flex-end;
+  background: #1c3a57;
+  color: #f5f9ff;
+  border: 1px solid rgba(46, 166, 255, 0.22);
+  border-bottom-right-radius: 5px;
+  transform-origin: bottom right;
+}
+.msg-meta {
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.56);
+  font-variant-numeric: tabular-nums;
+}
+.msg-hop {
+  margin-right: auto;
+  padding-right: 8px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: rgba(46, 166, 255, 0.85);
+}
+
+/* Status ticks: clock -> single -> double */
+.tick-slot {
+  position: relative;
+  width: 16px;
+  height: 12px;
+  display: inline-grid;
+  place-items: center;
+}
+.tick-slot svg {
+  position: absolute;
+  inset: 0;
+  width: 15px;
+  height: 12px;
+  opacity: 0;
+  transform: scale(0.65);
+  transition: opacity 220ms var(--ease-apple), transform 340ms var(--ease-spring), color 220ms var(--ease-apple);
+}
+.msg[data-status="queued"] .st-clock { opacity: 0.85; transform: scale(1); }
+.msg[data-status="sent"] .st-one { opacity: 0.9; transform: scale(1); }
+.msg[data-status="delivered"] .st-two { opacity: 1; transform: scale(1); color: var(--accent); }
+
+/* Voice bubble */
+.voice-row { display: flex; align-items: center; gap: 9px; min-width: 176px; }
+.voice-play {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--white);
+  color: #000;
+  flex-shrink: 0;
+}
+.voice-bars { display: flex; align-items: center; gap: 2.5px; height: 22px; flex: 1; }
+.voice-bars i {
+  display: block;
+  width: 2.5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.35);
+  animation: wave 1.6s var(--ease-apple) infinite;
+}
+.voice-bars i:nth-child(3n) { background: rgba(255, 255, 255, 0.82); animation-delay: -0.4s; }
+.voice-bars i:nth-child(2n) { animation-delay: -0.9s; }
+.voice-dur {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.62);
+}
+@keyframes wave {
+  0%, 100% { transform: scaleY(0.68); }
+  50% { transform: scaleY(1); }
+}
+
+/* Frosted composer bar */
+.chat-composer {
+  padding: 9px 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(10, 10, 12, 0.82);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-top: 1px solid var(--line);
+}
+.composer-field {
+  flex: 1;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.composer-send {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #000;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 240ms var(--ease-spring), opacity 200ms var(--ease-apple);
+}
+.composer-send:hover { opacity: 0.9; }
+.composer-send:active { transform: scale(0.92); }
+
+/* Interactive controls directly under the phone */
+.phone-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.phone-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-elevated);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 240ms var(--ease-spring), background-color 220ms var(--ease-apple),
+    border-color 220ms var(--ease-apple), color 220ms var(--ease-apple);
+}
+.phone-ctrl:hover { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.24); }
+.phone-ctrl:active { transform: scale(0.97); }
+.phone-ctrl.is-active {
+  background: var(--accent-soft);
+  border-color: rgba(46, 166, 255, 0.48);
+  color: var(--accent);
+}
+.ctrl-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}

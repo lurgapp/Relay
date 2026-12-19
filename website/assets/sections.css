@@ -1,0 +1,160 @@
+/* Editorial typographic features (no card boxes) */
+.feature-rows { margin-top: 20px; }
+.feature-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: clamp(24px, 5vw, 72px);
+  padding: clamp(44px, 6vw, 68px) 0;
+  border-top: 1px solid var(--line);
+  align-items: start;
+}
+.feature-row:first-child { border-top: 0; padding-top: 24px; }
+.feature-index {
+  display: block;
+  margin-bottom: 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.feature-row h3 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 34px);
+  line-height: 1.12;
+  font-weight: 650;
+  letter-spacing: -0.028em;
+  color: var(--white);
+}
+.feature-body { max-width: 580px; }
+.feature-body p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.58;
+  color: var(--text-secondary);
+}
+.feature-body code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: var(--text);
+}
+.spec-list {
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.spec-list li {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+}
+.spec-list li span { color: var(--text-tertiary); }
+
+.feature-stat {
+  margin: 24px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 28px;
+}
+.feature-stat strong {
+  font-family: var(--font-mono);
+  font-size: clamp(22px, 2.6vw, 28px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--white);
+}
+.feature-stat span { font-size: 14px; color: var(--text-secondary); }
+
+.inline-links { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 22px; }
+.text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--accent);
+  transition: opacity 200ms var(--ease-apple), transform 220ms var(--ease-spring);
+}
+.text-link:hover { opacity: 0.82; }
+.text-link:active { transform: scale(0.97); }
+
+/* Quiet mini strip for messaging details */
+.mini-strip {
+  margin-top: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.mini-wave { display: inline-flex; align-items: center; gap: 3px; height: 22px; }
+.mini-wave i {
+  display: block;
+  width: 2.5px;
+  border-radius: 99px;
+  background: var(--text-secondary);
+  opacity: 0.72;
+}
+.mini-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.mini-chip svg { color: var(--accent); }
+
+/* Quiet Notice & Footer */
+.notice { padding: 48px 0; border-top: 1px solid var(--line); }
+.notice-grid {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 24px 40px;
+  align-items: start;
+}
+.notice-label {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+.notice-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px 32px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+.notice-list strong { display: block; margin-bottom: 3px; color: var(--text-secondary); font-weight: 550; }
+
+.footer { padding: 34px 0 44px; border-top: 1px solid var(--line); }
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 28px;
+  font-size: 13.5px;
+  color: var(--text-tertiary);
+}
+.footer-links { display: flex; flex-wrap: wrap; gap: 20px; }
+.footer-links a { color: var(--text-secondary); transition: color 200ms var(--ease-apple); }
+.footer-links a:hover { color: var(--white); }
+
+@media (max-width: 920px) {
+  .feature-row { grid-template-columns: 1fr; gap: 18px; }
+  .notice-grid { grid-template-columns: 1fr; gap: 16px; }
+  .notice-list { grid-template-columns: 1fr; gap: 14px; }
+}
+
+@media (max-width: 640px) {
+  .footer-inner { flex-direction: column; align-items: flex-start; }
+}

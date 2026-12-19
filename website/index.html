@@ -3,279 +3,310 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0d0c">
-  <meta name="description" content="Relay — офлайн mesh-мессенджер для Android. Переписка, голосовые и фото напрямую по Bluetooth LE. Без интернета, серверов и аккаунтов.">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="Relay — офлайн mesh-мессенджер для Android. Сообщения, голосовые и фото напрямую по Bluetooth LE. Без серверов, SIM-карт и регистрации.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Relay — связь без интернета">
-  <meta property="og:description" content="Открытый офлайн-мессенджер для Android. Rust, UniFFI, Jetpack Compose и Bluetooth LE.">
+  <meta property="og:title" content="Relay — связь без сети">
+  <meta property="og:description" content="Сообщения, голосовые и фото напрямую по Bluetooth LE. Без серверов, SIM-карт и регистрации.">
   <meta property="og:url" content="https://relay.lurg.pro/">
   <meta property="og:image" content="https://relay.lurg.pro/assets/chat.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/assets/logo.svg">
+  <link rel="manifest" href="/site.webmanifest">
   <link rel="stylesheet" href="/assets/styles.css">
-  <title>Relay — офлайн mesh-мессенджер</title>
+  <link rel="stylesheet" href="/assets/phone.css">
+  <link rel="stylesheet" href="/assets/mesh.css">
+  <link rel="stylesheet" href="/assets/sections.css">
+  <title>Relay — связь без сети</title>
 </head>
 <body>
   <a class="skip" href="#main">К содержанию</a>
+
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="/" aria-label="Relay, на главную">
-        <img src="/assets/logo.svg" width="30" height="30" alt="">
+        <img src="/assets/logo.svg" width="26" height="26" alt="">
         <span>Relay</span>
       </a>
       <nav class="nav" aria-label="Основная навигация">
-        <a href="#how">Как работает</a>
-        <a href="#features">Возможности</a>
-        <a href="#technology">Технологии</a>
-        <a href="#security">Безопасность</a>
-        <a class="nav-github" href="https://github.com/lurgapp/Relay" rel="noopener">GitHub</a>
+        <a href="#features" class="nav-hide-sm">Возможности</a>
+        <a href="#architecture">Архитектура</a>
+        <a href="https://github.com/lurgapp/Relay" rel="noopener">GitHub</a>
       </nav>
-      <a class="button button-small" href="#download">Скачать</a>
+      <a class="btn btn-primary btn-compact" id="download-nav" href="/download/relay-latest.apk">Скачать</a>
     </div>
   </header>
 
   <main id="main">
     <section class="hero">
       <div class="wrap hero-grid">
-        <div class="hero-copy">
-          <p class="eyebrow"><span class="status-dot"></span> OPEN SOURCE · ANDROID · OFFLINE MESH</p>
-          <h1>Мессенджер, который работает, когда интернета нет.</h1>
-          <p class="lead">Переписка, голосовые и фото напрямую по Bluetooth — без серверов, SIM-карт и регистрации.</p>
+        <div class="hero-copy hero-enter">
+          <h1 class="hero-title">Связь<br>без сети.</h1>
+          <p class="hero-lead">Сообщения, голосовые и фото напрямую по Bluetooth LE. Без серверов, SIM-карт и регистрации.</p>
           <div class="hero-actions">
-            <a class="button" id="download-hero" href="/download/relay-latest.apk">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Скачать для Android
-            </a>
-            <a class="quiet-link" href="https://github.com/lurgapp/Relay" rel="noopener">Смотреть код <span aria-hidden="true">↗</span></a>
-          </div>
-          <p class="release-line">
-            <span>0 серверов</span><span class="dot">·</span>
-            <span>0 трекеров</span><span class="dot">·</span>
-            <span>E2E-шифрование (Noise_XX)</span><span class="dot">·</span>
-            <span>StrongBox/TEE</span>
-          </p>
-          <p class="release-line">
-            <span>Android 8.0+</span><span class="dot">·</span>
-            <span id="version">1.8.1</span><span class="dot">·</span>
-            <span id="size">38.7 МБ</span><span class="dot">·</span>
-            <button class="sha" id="sha-copy" type="button" title="Скопировать SHA-256"><span id="sha">SHA-256</span></button>
-          </p>
-        </div>
-
-        <div class="hero-stage" aria-label="Скриншот Relay">
-          <div class="orbit orbit-one"></div>
-          <div class="orbit orbit-two"></div>
-          <div class="phone">
-            <div class="phone-top"><span></span><span class="phone-time">9:41</span><span class="phone-battery"></span></div>
-            <img src="/assets/chat.png" alt="Экран чата Relay" loading="eager">
-          </div>
-          <div class="signal-card signal-left">
-            <span class="signal-icon">≈</span>
-            <div><strong>2 прыжка</strong><small>TTL локального эфира</small></div>
-          </div>
-          <div class="signal-card signal-right">
-            <span class="signal-icon signal-lock">⌁</span>
-            <div><strong>Noise XX</strong><small>сессия установлена</small></div>
-          </div>
-        </div>
-      </div>
-      <div class="wrap hero-foot">
-        <div><strong>0</strong><span>серверов в пути</span></div>
-        <div><strong>BLE</strong><span>активный транспорт</span></div>
-        <div><strong>150 МБ</strong><span>буфер ретрансляции</span></div>
-        <div><strong>∞</strong><span>встреч без интернета</span></div>
-      </div>
-    </section>
-
-    <section class="section" id="how">
-      <div class="wrap">
-        <div class="section-head">
-          <p class="eyebrow">Store-Carry-Forward</p>
-          <h2>Сеть там, где нет сети</h2>
-          <p>Устройства встречаются, обмениваются пакетами и расходятся. Relay хранит чужие пакеты и передаёт их дальше при следующем контакте.</p>
-        </div>
-        <div class="steps">
-          <article class="step">
-            <span class="step-number">01</span>
-            <h3>Найдитесь рядом</h3>
-            <p>Bluetooth LE обнаруживает узлы в радиусе. Анонимный маяк содержит только случайный временный <code>route_id</code> — без имени устройства, хеша и метаданных.</p>
-          </article>
-          <article class="step">
-            <span class="step-number">02</span>
-            <h3>Передайте напрямую</h3>
-            <p>Пакет подписывается Ed25519 и уходит в эфир. Для личных чатов — в Noise-сессии, для «Локального эфира» — TTL 2 прыжка.</p>
-          </article>
-          <article class="step">
-            <span class="step-number">03</span>
-            <h3>Дождитесь встречи</h3>
-            <p>Если адресат далеко, сосед сохранит пакет в relay pool и отдаст его при следующем контакте. ACK вернётся тем же путём.</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="section section-tinted" id="features">
-      <div class="wrap">
-        <div class="section-head split">
-          <div>
-            <p class="eyebrow">Не только текст</p>
-            <h2>Мессенджер, а не рация</h2>
-          </div>
-          <p class="section-aside">Привычная переписка, которую не нужно объяснять: реплаи, фото, голосовые, группы и статусы доставки.</p>
-        </div>
-        <div class="feature-grid">
-          <article class="feature feature-wide">
-            <div class="feature-icon">⌁</div>
-            <h3>Личные и приватные группы по QR</h3>
-            <p>QR-обмен ключами для личных чатов и групповых приглашений <code>relay://group?…</code>: шифрование ChaCha20-Poly1305 с подписью Ed25519, счётчик участников рядом и удаление «для двоих» как в Telegram.</p>
-            <img class="feature-shot" src="/assets/chats.png" alt="Список чатов Relay" loading="lazy">
-          </article>
-          <article class="feature">
-            <div class="feature-icon">≈</div>
-            <h3>«Локальный эфир»</h3>
-            <p>Закреплённая комната для всех рядом. TTL 2: сообщение проходит через два узла и не уходит в вечный дрейф.</p>
-          </article>
-          <article class="feature">
-            <div class="feature-icon">◌</div>
-            <h3>Живые голосовые</h3>
-            <p>Удержание с волной, свайп влево — отмена, вверх — фиксация. AAC-LC 16 кбит/с: десять секунд около 20 КБ.</p>
-          </article>
-          <article class="feature">
-            <div class="feature-icon">✓</div>
-            <h3>Честные галочки</h3>
-            <p>Часы — в очереди. Одна галочка — ушло соседу по радио. Две — адресат вернул криптографический ACK.</p>
-          </article>
-          <article class="feature">
-            <div class="feature-icon">↯</div>
-            <h3>Транспорт: Bluetooth LE</h3>
-            <p>Основной канал сейчас — Bluetooth LE с фрагментацией чанков по 4 КиБ и проверкой SHA-256. Wi-Fi Direct поддерживается в пассивном режиме и пока не запускается автоматически из UI.</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="product">
-      <div class="wrap product-grid">
-        <div class="product-copy">
-          <p class="eyebrow">Сделано как продукт</p>
-          <h2>Спокойный интерфейс. Плотная инженерия.</h2>
-          <p>Jetpack Compose, Material You и AMOLED-тёмная тема. Пружинная физика, тактильный отклик и анимации, которые не отвлекают от разговора.</p>
-          <ul class="ticks">
-            <li>60/120 FPS без FFI на UI-потоке</li>
-            <li>Foreground service для эфира в фоне</li>
-            <li>Локальные push-уведомления в стиле Telegram (MessagingStyle, цветные аватары, Direct Reply из шторки и переход к сообщению)</li>
-            <li>Приватные офлайн-группы по QR-коду с Forward Secrecy (Symmetric Hash Ratchet на <code>BLAKE3_KDF</code>, TTL 5, смена эпохи, выход и автоудаление пустой группы)</li>
-            <li>Аппаратная защита ключей в Android Keystore / StrongBox, полное шифрование SQLite через SQLCipher, затирание RAM (<code>zeroize</code>), cross-signing ротация ключей и оффлайн-ключ экстренного отзыва</li>
-            <li>Строгая изоляция рукопожатия <code>Noise_XX</code> (запрет прикладных кадров до <code>TransportState</code>), анонимные BLE-маяки без метаданных и anti-flood квота 5% в <code>relay_pool</code></li>
-            <li>Криптографическая проверка обновлений по встроенному ключу <code>Ed25519</code> + SHA-256 и отключение фонового сетевого трафика по умолчанию</li>
-            <li>Зашифрованный оффлайн-бэкап <code>.relaybackup</code> на базе Argon2id + zstd + ChaCha20-Poly1305 с восстановлением с экрана входа</li>
-            <li>Исчезающие сообщения с запуском таймера по прочтению (<code>READ_RECEIPT</code>) и криптографический отзыв пакетов <code>REVOKE_MSG</code> с очисткой <code>relay_pool</code></li>
-            <li>ISO/IEC 7816-4 padding (256–65536 Б), случайный джиттер 50–400 мс, адаптивный PoW 14–20 бит и K=3 spray по репутации соседей</li>
-            <li>Swipe-to-reply, hold-to-record и Telegram-свайп вправо по экрану чата для возврата к списку</li>
-            <li>Свайп вниз по чату или полю ввода скрывает клавиатуру, не мешая прокрутке</li>
-            <li>Inline-форматирование **жирный** *курсив* `моно` ||спойлер|| в системном меню выделения</li>
-            <li>Очередь BLE-уведомлений и клиентских записей сериализована по коллбэкам; сообщения уходят с обеих сторон</li>
-            <li>Диагностика BLE / Wi-Fi Direct и транзитного буфера в BottomSheet</li>
-            <li>QR-обмен ключами контактов и групп через CameraX и ML Kit</li>
-          </ul>
-          <a class="quiet-link" href="https://github.com/lurgapp/Relay" rel="noopener">Открыть исходники <span aria-hidden="true">↗</span></a>
-        </div>
-        <div class="gallery">
-          <img src="/assets/onboarding.png" alt="Онбординг Relay" loading="lazy">
-          <img src="/assets/qr.png" alt="QR-обмен Relay" loading="lazy">
-          <img src="/assets/add.png" alt="Добавление собеседника Relay" loading="lazy">
-          <img src="/assets/settings.png" alt="Настройки и приватность Relay" loading="lazy">
-          <img src="/assets/diagnostics.png" alt="Диагностика эфира Relay" loading="lazy">
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="technology">
-      <div class="wrap">
-        <div class="section-head">
-          <p class="eyebrow">Под капотом</p>
-          <h2>Два модуля. Один протокол.</h2>
-          <p>Кроссплатформенное ядро на Rust и нативный Android-клиент. Криптография, маршрутизация и хранение не зависят от платформы.</p>
-        </div>
-        <div class="tech-grid">
-          <article class="tech">
-            <p class="tech-kicker">Ядро</p>
-            <h3>relay-core</h3>
-            <p>Rust · Ed25519 · X25519 · Noise_XX · Hash Ratchet · ChaCha20-Poly1305 · zeroize · SQLite</p>
-            <span class="tech-meta">Подключается к Android через Mozilla UniFFI</span>
-          </article>
-          <article class="tech">
-            <p class="tech-kicker">Клиент</p>
-            <h3>relay-android</h3>
-            <p>Kotlin · Jetpack Compose · Material 3 · StrongBox Keystore · BLE GATT · Wi-Fi Direct · CameraX</p>
-            <span class="tech-meta">Фоновый foreground service и нативный установщик обновлений</span>
-          </article>
-          <article class="tech">
-            <p class="tech-kicker">Сеть</p>
-            <h3>Без координатора</h3>
-            <p>K-disjoint spray · peer reputation · adaptive BLAKE3 PoW · ISO 7816-4 padding · random jitter</p>
-            <span class="tech-meta">Ни одного центрального сервера или аккаунта</span>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="section section-tinted" id="security">
-      <div class="wrap security-grid">
-        <div class="section-head">
-          <p class="eyebrow">Модель угроз</p>
-          <h2>Приватность — это архитектура</h2>
-          <p>Relay не обещает анонимность в Интернете. Он убирает сам сервер и снижает объём метаданных, которые можно собрать.</p>
-          <p class="fine">Проект не проходил независимый аудит. Это рабочая база для локальной связи, а не замена Signal.</p>
-        </div>
-        <div class="security-list">
-          <div><span>01</span><p><strong>Аппаратный StrongBox / TEE + zeroize.</strong> Мастер-ключ KEK в Android Keystore шифрует секреты в SQLite; ключи в RAM обёрнуты сессионным ключом и затираются сразу после использования.</p></div>
-          <div><span>02</span><p><strong>Cross-Signing ротация и Revocation Key.</strong> Быстрая смена ключей в 1 нажатие с сертификатом преемственности <code>Ed25519_old → Ed25519_new</code>, экстренный ключ отзыва и ручная QR-проверка.</p></div>
-          <div><span>03</span><p><strong>Noise_XX и Symmetric Hash Ratchet.</strong> Forward Secrecy как для личных чатов, так и для приватных групп (<code>BLAKE3_KDF</code> для каждого сообщения).</p></div>
-          <div><span>04</span><p><strong>Анти-метаданные и анти-DoS.</strong> Одноразовый <code>routing tag</code>, ISO 7816-4 padding, джиттер 50–400 мс, адаптивный PoW 14–20 бит, rate limiter и K-disjoint spray по репутации узлов.</p></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="download" id="download">
-      <div class="wrap download-inner">
-        <div>
-          <p class="eyebrow">Android · API 26+</p>
-          <h2>Поставьте Relay рядом.</h2>
-          <p>APK подписан release-ключом. Установка вручную: разрешите установку из этого источника и откройте файл.</p>
-          <div class="download-actions">
-            <a class="button" href="/download/relay-latest.apk">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <a class="btn btn-primary" id="download-hero" href="/download/relay-latest.apk">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
+                <path d="M12 3.5v11.5m0 0 4.2-4.2M12 15l-4.2-4.2M5 19.5h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
               Скачать APK
             </a>
-            <a class="quiet-link" href="https://github.com/lurgapp/Relay/releases/latest" rel="noopener">Релиз на GitHub <span aria-hidden="true">↗</span></a>
+            <a class="btn btn-secondary" href="https://github.com/lurgapp/Relay" rel="noopener">GitHub</a>
+          </div>
+          <p class="hero-meta" aria-label="Сведения о релизе">
+            <span id="version">v1.8.1</span>
+            <span class="meta-sep">·</span>
+            <span>Android 8.0+</span>
+            <span class="meta-sep">·</span>
+            <span id="size">~38.7 МБ</span>
+            <span class="meta-sep">·</span>
+            <button class="sha-btn" id="sha-copy" type="button" title="Скопировать SHA-256">SHA-256</button>
+          </p>
+        </div>
+
+        <div class="phone-stage hero-enter" style="--delay: 90ms">
+          <div class="phone-frame" role="region" aria-label="Интерактивный пример чата Relay в режиме полёта">
+            <div class="phone-screen">
+              <div class="phone-status">
+                <span>09:41</span>
+                <span class="phone-island" aria-hidden="true"></span>
+                <span class="status-icons" aria-label="Режим полёта и Bluetooth включены">
+                  <svg class="icon-plane" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <path d="M14.5 7.4 9.7 6.8 6.4 1.6 5 1.8l1.7 5-3.2.1-1.3-1.6-1 .2.8 2.5-.8 2.5 1 .2 1.3-1.6 3.2.1L5 14.2l1.4.2 3.3-5.2 4.8-.6c.5-.1.5-.9 0-1.2Z"/>
+                  </svg>
+                  <svg viewBox="0 0 14 16" width="11" height="12" fill="none" aria-hidden="true">
+                    <path d="M7 1.8v12.4l3.8-3.4L3.2 5.2m0 5.6 7.6-5.6L7 1.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span class="battery" aria-hidden="true"><i></i></span>
+                </span>
+              </div>
+
+              <div class="chat-header">
+                <div class="chat-avatar" aria-hidden="true">АК</div>
+                <div class="chat-peer">
+                  <strong>Алексей</strong>
+                  <span id="peer-status">Noise_XX · напрямую (1 прыжок)</span>
+                </div>
+                <span class="chat-lock" title="Сквозное шифрование Noise_XX">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                    <rect x="3" y="7" width="10" height="6.8" rx="2" stroke="currentColor" stroke-width="1.35"/>
+                    <path d="M5.4 7V5.3a2.6 2.6 0 0 1 5.2 0V7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+                  </svg>
+                </span>
+              </div>
+
+              <div class="chat-thread" id="chat-thread">
+                <span class="chat-day">Режим полёта</span>
+
+                <div class="msg msg-in">
+                  <div>Ты уже в метро? Сеть совсем пропала.</div>
+                  <div class="msg-meta"><span>09:39</span></div>
+                </div>
+
+                <div class="msg msg-in">
+                  <div class="voice-row">
+                    <span class="voice-play" aria-hidden="true">
+                      <svg viewBox="0 0 12 12" width="10" height="10" fill="currentColor"><path d="M3 2.1 9.8 6 3 9.9V2.1Z"/></svg>
+                    </span>
+                    <span class="voice-bars" aria-hidden="true">
+                      <i style="height:6px"></i><i style="height:14px"></i><i style="height:19px"></i>
+                      <i style="height:10px"></i><i style="height:17px"></i><i style="height:21px"></i>
+                      <i style="height:12px"></i><i style="height:16px"></i><i style="height:8px"></i>
+                      <i style="height:14px"></i><i style="height:18px"></i><i style="height:10px"></i>
+                      <i style="height:7px"></i><i style="height:13px"></i>
+                    </span>
+                    <span class="voice-dur">0:09</span>
+                  </div>
+                  <div class="msg-meta"><span>09:40</span></div>
+                </div>
+
+                <div class="msg msg-out" data-status="queued">
+                  <div>Да, пишу через Relay. Ловит напрямую.</div>
+                  <div class="msg-meta">
+                    <span>09:41</span>
+                    <span class="tick-slot" aria-hidden="true">
+                      <svg class="st-clock" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5" stroke="currentColor" stroke-width="1.3"/><path d="M7 4.2V7l1.8 1.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                      <svg class="st-one" viewBox="0 0 16 12" fill="none"><path d="M2 6.5l3.2 3.2L11.5 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      <svg class="st-two" viewBox="0 0 18 12" fill="none"><path d="M1.5 6.5l3.1 3.2L10.6 3M6.2 9.7L12.6 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chat-composer">
+                <div class="composer-field">Сообщение…</div>
+                <button class="composer-send" id="composer-send" type="button" aria-label="Отправить сообщение в демо">
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+                    <path d="M8 12.6V3.6m0 0L4.2 7.4M8 3.6l3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="phone-controls">
+            <button class="phone-ctrl" id="demo-send" type="button">Отправить сообщение</button>
+            <button class="phone-ctrl" id="demo-hop" type="button" aria-pressed="false">
+              <span class="ctrl-dot" aria-hidden="true"></span>
+              Через узел B
+            </button>
           </div>
         </div>
-        <dl class="download-meta">
-          <div><dt>Версия</dt><dd id="download-version">1.8.1</dd></div>
-          <div><dt>Файл</dt><dd id="download-file">relay-latest.apk</dd></div>
-          <div><dt>Размер</dt><dd id="download-size">—</dd></div>
-          <div><dt>SHA-256</dt><dd class="mono" id="download-sha">—</dd></div>
-          <div><dt>Подпись</dt><dd>release keystore</dd></div>
-        </dl>
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="wrap">
+        <div class="mesh-head reveal">
+          <div>
+            <p class="eyebrow">Store-Carry-Forward</p>
+            <h2 class="section-title">Один пакет. Три телефона.</h2>
+            <p class="section-sub">Если адресата нет рядом, соседний телефон придержит зашифрованный пакет и передаст его при следующей встрече.</p>
+          </div>
+          <p class="mesh-head-meta">Хранится до 48 часов. До 7 прыжков.</p>
+        </div>
+
+        <div class="mesh-stage reveal" id="mesh-stage" style="--delay: 80ms">
+          <svg class="mesh-svg" viewBox="0 0 840 232" role="img" aria-label="Схема передачи зашифрованного пакета от узла A к узлу C через буфер узла B">
+            <path class="mesh-curve-base" d="M 118 102 Q 268 18 420 102"/>
+            <path class="mesh-curve-base" d="M 420 102 Q 572 186 722 102"/>
+            <path class="mesh-curve-active" id="curve-ab" pathLength="1" d="M 118 102 Q 268 18 420 102"/>
+            <path class="mesh-curve-active" id="curve-bc" pathLength="1" d="M 420 102 Q 572 186 722 102"/>
+
+            <g class="mesh-node" id="node-a" transform="translate(118, 102)">
+              <circle class="mesh-pulse" r="36"/>
+              <circle class="mesh-node-ring" r="36"/>
+              <text class="mesh-node-letter" y="0">A</text>
+              <text class="mesh-node-title" y="66">Отправитель</text>
+              <text class="mesh-node-sub" y="88">Ed25519 · Noise_XX</text>
+            </g>
+
+            <g class="mesh-node" id="node-b" transform="translate(420, 102)">
+              <circle class="mesh-pulse" r="36"/>
+              <circle class="mesh-node-ring" r="36"/>
+              <text class="mesh-node-letter" y="0">B</text>
+              <text class="mesh-node-title" y="66">Ретранслятор</text>
+              <text class="mesh-node-sub" y="88">relay_pool · 150 МиБ</text>
+            </g>
+
+            <g class="mesh-node" id="node-c" transform="translate(722, 102)">
+              <circle class="mesh-pulse" r="36"/>
+              <circle class="mesh-node-ring" r="36"/>
+              <text class="mesh-node-letter" y="0">C</text>
+              <text class="mesh-node-title" y="66">Адресат</text>
+              <text class="mesh-node-sub" y="88">ACK подтверждение</text>
+            </g>
+
+            <g class="mesh-packet" id="mesh-packet" transform="translate(118, 102)">
+              <rect class="mesh-packet-pill" x="-11" y="-11" width="22" height="22" rx="11"/>
+              <circle class="mesh-packet-dot" r="3.5"/>
+            </g>
+          </svg>
+
+          <div class="mesh-footer">
+            <div class="mesh-status">
+              <span class="mesh-ttl" id="mesh-ttl">TTL 7 → 6</span>
+              <span id="mesh-status-text">A передаёт зашифрованный пакет соседу B</span>
+            </div>
+            <div class="mesh-controls" aria-label="Управление схемой маршрутизации">
+              <button class="mesh-btn" data-step="ab" type="button">A → B</button>
+              <button class="mesh-btn" data-step="store" type="button">Буфер B</button>
+              <button class="mesh-btn" data-step="bc" type="button">B → C</button>
+              <button class="mesh-btn" data-step="replay" type="button">Повторить</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <p class="eyebrow reveal">Возможности</p>
+        <div class="feature-rows">
+          <article class="feature-row reveal">
+            <div>
+              <span class="feature-index">01</span>
+              <h3>Приватность по умолчанию</h3>
+            </div>
+            <div class="feature-body">
+              <p>Сообщения шифруются на устройстве и уходят в эфир без метаданных о получателе. Ретрансляторы хранят только непрозрачные пакеты с паддингом.</p>
+              <ul class="spec-list">
+                <li>Noise_XX <span>· Forward Secrecy</span></li>
+                <li>routing_tag <span>· одноразовый</span></li>
+                <li>StrongBox / TEE → SQLCipher</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="feature-row reveal" style="--delay: 60ms">
+            <div>
+              <span class="feature-index">02</span>
+              <h3>Как обычный мессенджер</h3>
+            </div>
+            <div class="feature-body">
+              <p>Голосовые с живой волной, фото, удаление у всех (<code>REVOKE_MSG</code>), исчезающие сообщения по таймеру и зашифрованные оффлайн-бэкапы <code>.relaybackup</code>.</p>
+              <div class="mini-strip" aria-hidden="true">
+                <span class="mini-wave">
+                  <i style="height:5px"></i><i style="height:12px"></i><i style="height:18px"></i>
+                  <i style="height:10px"></i><i style="height:20px"></i><i style="height:14px"></i>
+                  <i style="height:8px"></i><i style="height:16px"></i><i style="height:11px"></i>
+                  <i style="height:6px"></i>
+                </span>
+                <span class="mini-chip">
+                  <svg viewBox="0 0 18 12" width="16" height="11" fill="none"><path d="M1.5 6.5l3.1 3.2L10.6 3M6.2 9.7L12.6 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  ACK доставлено
+                </span>
+                <span class="mini-chip">REVOKE_MSG</span>
+                <span class="mini-chip">.relaybackup</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="feature-row reveal" style="--delay: 120ms">
+            <div>
+              <span class="feature-index">03</span>
+              <h3>Открытый код на Rust</h3>
+            </div>
+            <div class="feature-body">
+              <p>Криптография, маршрутизация и хранилище вынесены в кроссплатформенное ядро <code>relay-core</code> и подключены к нативному Android-клиенту через UniFFI.</p>
+              <div class="feature-stat">
+                <div><strong>53 Rust + 12 Android</strong></div>
+                <span>автоматических тестов в CI</span>
+              </div>
+              <div class="inline-links">
+                <a class="text-link" href="https://github.com/lurgapp/Relay/blob/main/docs/ARCHITECTURE.md" rel="noopener">ARCHITECTURE.md →</a>
+                <a class="text-link" href="https://github.com/lurgapp/Relay/blob/main/docs/PROTOCOL.md" rel="noopener">PROTOCOL.md →</a>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="notice" aria-label="Важно знать">
+      <div class="wrap notice-grid">
+        <p class="notice-label">Важно знать</p>
+        <ul class="notice-list">
+          <li><strong>Android 8.0+</strong>Требуется устройство с Bluetooth LE (API 26 и выше).</li>
+          <li><strong>Wi-Fi Direct</strong>Пока работает в пассивном режиме и не запускается из UI.</li>
+          <li><strong>Независимый аудит</strong>Не проводился. Используйте с учётом модели угроз.</li>
+        </ul>
       </div>
     </section>
   </main>
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <div class="brand"><img src="/assets/logo.svg" width="24" height="24" alt=""><span>Relay</span></div>
-      <p>Офлайн-связь для мест, где сети нет.</p>
       <div class="footer-links">
+        <a href="https://lurg.pro" rel="noopener">lurg.pro</a>
         <a href="https://github.com/lurgapp/Relay" rel="noopener">GitHub</a>
-        <a href="https://github.com/lurgapp/Relay/blob/main/docs/PROTOCOL.md" rel="noopener">Протокол</a>
-        <a href="https://github.com/lurgapp/Relay/blob/main/docs/SECURITY.md" rel="noopener">Безопасность</a>
-        <a href="https://lurg.pro" rel="noopener">Lurg</a>
+        <a href="https://github.com/lurgapp/Relay/releases/latest" rel="noopener">Releases</a>
+        <a href="/update.json">update.json</a>
       </div>
-      <span class="copyright">© 2026 Lurg · MIT</span>
+      <span>© 2026 Lurg · MIT</span>
     </div>
   </footer>
+
   <script src="/assets/app.js" defer></script>
 </body>
 </html>
