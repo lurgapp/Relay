@@ -12,7 +12,7 @@ relay-android Kotlin/Compose нативный клиент, BLE, Wi-Fi Direct, U
 
 **Сайт и загрузка:** [relay.lurg.pro](https://relay.lurg.pro) · **Релизы:** [GitHub Releases](https://github.com/lurgapp/Relay/releases)
 
-Проект проверен тестами в этом репозитории (`v1.8.0`):
+Проект проверен тестами в этом репозитории (`v1.8.1`):
 
 - `cargo test --all-targets` (`relay-core`) — **53 теста** (Noise_XX, TLV-совместимость, `FutureTransitPacket`, ACK, группы с Hash Ratchet, медиа, фрагментация, store-carry-forward, квоты `relay_pool`, SQLCipher + rekey, `.relaybackup`, disappearing messages, `REVOKE_MSG`, cross-signing ротация и отзыв ключей).
 - `./gradlew :app:testDebugUnitTest` (`relay-android`) — **12 unit-тестов** (`RichTextParserTest`, `UpdateVerifierTest`).
@@ -24,7 +24,7 @@ relay-android Kotlin/Compose нативный клиент, BLE, Wi-Fi Direct, U
 | --- | --- | --- | --- |
 | ![Онбординг](docs/screenshots/onboarding.png) | ![Чаты](docs/screenshots/chats.png) | ![Чат](docs/screenshots/chat.png) | ![QR](docs/screenshots/qr.png) |
 
-## Что работает прямо сейчас (`v1.8.0`)
+## Что работает прямо сейчас (`v1.8.1`)
 
 | Область | Реализация |
 | --- | --- |
