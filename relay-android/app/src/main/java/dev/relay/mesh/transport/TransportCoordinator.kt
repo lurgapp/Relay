@@ -49,22 +49,22 @@ class TransportCoordinator(
     val nodeCount: StateFlow<Int> = _peers
         .map { peers ->
             val bleCount = peers.count { it.kind == TransportKind.BLE }
-            if (bleCount > 0) {
-                bleCount
-            } else {
-                peers.filter { it.kind == TransportKind.WIFI_DIRECT }
-                    .map { it.id.substringBefore(':') }
-                    .distinct()
-                    .size
-            }
+            val lanHosts = peers
+                .filter { it.kind == TransportKind.LAN || it.kind == TransportKind.WIFI_DIRECT }
+                .map { it.id.substringBefore(':') }
+                .distinct()
+                .size
+            maxOf(bleCount, lanHosts)
         }
         .stateIn(scope, SharingStarted.Eagerly, 0)
 
     val ble = BleTransport(context, repository)
     val wifi = WifiDirectTransport(context, repository)
+    val lan = LanTransport(context, repository)
 
     private var blePump: Job? = null
     private var wifiPump: Job? = null
+    private var lanPump: Job? = null
     private var aggregator: Job? = null
 
     suspend fun start() {
@@ -76,12 +76,15 @@ class TransportCoordinator(
         if (hasWifiPermission()) {
             wifi.start()
         }
+        lan.start()
         aggregator = scope.launch {
-            combine(ble.peers, wifi.peers) { blePeers, wifiPeers -> blePeers + wifiPeers }
-                .collect { merged -> _peers.value = merged }
+            combine(ble.peers, wifi.peers, lan.peers) { blePeers, wifiPeers, lanPeers ->
+                blePeers + wifiPeers + lanPeers
+            }.collect { merged -> _peers.value = merged }
         }
         blePump = scope.launch { bleLoop() }
         wifiPump = scope.launch { wifiLoop() }
+        lanPump = scope.launch { lanLoop() }
     }
 
     suspend fun stop() {
@@ -89,8 +92,10 @@ class TransportCoordinator(
         aggregator?.cancel()
         blePump?.cancel()
         wifiPump?.cancel()
+        lanPump?.cancel()
         ble.stop()
         wifi.stop()
+        lan.stop()
         _peers.value = emptySet()
     }
 
@@ -128,6 +133,24 @@ class TransportCoordinator(
                 val jitterMs = packets.firstOrNull { it.frameIndex == 0u }?.jitterDelayMs?.toLong() ?: 0L
                 if (jitterMs > 0L) delay(jitterMs)
                 wifi.send(packets)
+            }
+        }
+    }
+
+    private suspend fun lanLoop() {
+        while (scope.isActive && _running.value) {
+            if (lan.activeLinks.value == 0) {
+                lan.activeLinks.first { it > 0 || !_running.value }
+                continue
+            }
+            val peersNow = lan.connectedPeerIds()
+            val packets = repository.popOutbound(32_768u, 24u, peersNow)
+            if (packets.isEmpty()) {
+                withTimeoutOrNull(20_000) { repository.outboundSignal.first() }
+            } else {
+                val jitterMs = packets.firstOrNull { it.frameIndex == 0u }?.jitterDelayMs?.toLong() ?: 0L
+                if (jitterMs > 0L) delay(jitterMs)
+                lan.send(packets)
             }
         }
     }

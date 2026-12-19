@@ -50,10 +50,13 @@ internal fun NetworkDiagnosticsSheet(
     val wifiRunning by coordinator.wifi.running.collectAsStateWithLifecycle()
     val wifiConnected by coordinator.wifi.connected.collectAsStateWithLifecycle()
     val wifiLinks by coordinator.wifi.activeLinks.collectAsStateWithLifecycle()
+    val lanRunning by coordinator.lan.running.collectAsStateWithLifecycle()
+    val lanLinks by coordinator.lan.activeLinks.collectAsStateWithLifecycle()
     val peers by coordinator.peers.collectAsStateWithLifecycle()
     val stats by repository.stats.collectAsStateWithLifecycle()
     val blePeers = peers.count { it.kind == TransportKind.BLE }
     val wifiPeers = peers.count { it.kind == TransportKind.WIFI_DIRECT }
+    val lanPeers = peers.count { it.kind == TransportKind.LAN }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -101,7 +104,13 @@ internal fun NetworkDiagnosticsSheet(
                 DiagDivider()
                 DiagRow(
                     label = "Узлов в радиусе",
-                    value = "$nodeCount • BLE $blePeers / Wi-Fi $wifiPeers",
+                    value = "$nodeCount • BLE $blePeers / Wi-Fi $wifiPeers / LAN $lanPeers",
+                )
+                DiagDivider()
+                DiagRow(
+                    label = "Локальная сеть (LAN)",
+                    value = if (lanRunning) "${linkLabel(lanLinks)} • порт ${dev.relay.mesh.transport.LanTransport.TCP_PORT}" else "выключена",
+                    accent = lanRunning,
                 )
                 DiagDivider()
                 DiagRow(

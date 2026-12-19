@@ -3,7 +3,7 @@ package dev.relay.mesh.transport
 import dev.relay.mesh.core.OutboundPacket
 import kotlinx.coroutines.flow.StateFlow
 
-enum class TransportKind { BLE, WIFI_DIRECT }
+enum class TransportKind { BLE, WIFI_DIRECT, LAN }
 
 data class MeshPeer(
     val id: String,

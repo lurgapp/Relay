@@ -1,0 +1,354 @@
+import { Theme } from "theme.slint";
+import { Icons, VectorIcon } from "icons.slint";
+import { ChatItem, PeerItem } from "types.slint";
+import { LocalPulseDot, HeaderIconButton, FilterChip } from "components.slint";
+import { NearbyCard, ChatRowItem } from "chat_list_items.slint";
+
+export component Sidebar inherits Rectangle {
+    in property <bool> mesh-active: false;
+    in property <int> node-count: 0;
+    in property <string> node-summary: "0 узлов рядом";
+    in property <string> radius-label: "0 узлов в радиусе 2 прыжков";
+    in property <string> nearby-preview: "Пока тихо. Отправьте первую передачу в эфир.";
+    in property <string> nearby-time: "";
+    in property <int> nearby-unread: 0;
+    in property <string> selected-chat-id: "";
+    in-out property <string> search-query: "";
+    // 0 = Все, 1 = Личные, 2 = Группы
+    in-out property <int> active-filter: 0;
+    in property <[ChatItem]> chats: [];
+    in property <[PeerItem]> peers: [];
+
+    callback select-chat(string);
+    callback search-changed(string);
+    callback filter-changed(int);
+    callback open-diagnostics();
+    callback open-create-group();
+    callback open-my-qr();
+    callback open-add-contact();
+    callback open-settings();
+
+    public function focus-search() {
+        search-input.focus();
+    }
+
+    background: Theme.grouped;
+    border-width: 0px;
+
+    // Right border divider
+    Rectangle {
+        x: parent.width - 1px;
+        y: 0px;
+        width: 1px;
+        height: parent.height;
+        background: Theme.line;
+    }
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 15px;
+        padding-top: 12px;
+        padding-bottom: 10px;
+        spacing: 9px;
+
+        // Header matching Android ChatsHeader
+        HorizontalLayout {
+            spacing: 7px;
+            vertical-stretch: 0;
+
+            Text {
+                text: "Relay";
+                color: Theme.text;
+                font-size: 26px;
+                font-weight: 700;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            HeaderIconButton {
+                icon-path: Icons.person-add;
+                horizontal-stretch: 0;
+                clicked => { root.open-add-contact(); }
+            }
+            HeaderIconButton {
+                icon-path: Icons.group-add;
+                horizontal-stretch: 0;
+                clicked => { root.open-create-group(); }
+            }
+            HeaderIconButton {
+                icon-path: Icons.qr-code;
+                horizontal-stretch: 0;
+                clicked => { root.open-my-qr(); }
+            }
+            HeaderIconButton {
+                icon-path: Icons.settings;
+                horizontal-stretch: 0;
+                clicked => { root.open-settings(); }
+            }
+        }
+
+        // Mesh status pill
+        Rectangle {
+            height: 30px;
+            vertical-stretch: 0;
+            border-radius: 15px;
+            background: pill-ta.has-hover ? Theme.surface-alt : Theme.card;
+            border-width: 1px;
+            border-color: Theme.card-line;
+
+            HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 9px;
+                spacing: 7px;
+
+                LocalPulseDot {
+                    active: root.mesh-active;
+                    dot-color: root.mesh-active ? Theme.online : Theme.muted;
+                    horizontal-stretch: 0;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.mesh-active ? "Mesh активен • " + root.node-summary : "Mesh в ожидании • " + root.node-summary;
+                    color: root.mesh-active ? Theme.accent : Theme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VectorIcon {
+                    path: Icons.chevron-right;
+                    icon-color: Theme.muted;
+                    icon-size: 15px;
+                    horizontal-stretch: 0;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+
+            pill-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-diagnostics(); }
+            }
+        }
+
+        // Search input (Ctrl+K / Ctrl+F)
+        Rectangle {
+            height: 36px;
+            border-radius: 12px;
+            background: Theme.surface-alt;
+            border-width: 1px;
+            border-color: search-input.has-focus ? Theme.accent : Theme.card-line;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 7px;
+
+                VectorIcon {
+                    path: Icons.search;
+                    icon-color: Theme.muted;
+                    icon-size: 16px;
+                    y: (parent.height - self.height) / 2;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+
+                    if root.search-query == "" : Text {
+                        text: "Поиск чатов… (Ctrl+K)";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+
+                    search-input := TextInput {
+                        text <=> root.search-query;
+                        color: Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                        edited => { root.search-changed(self.text); }
+                    }
+                }
+
+                if root.search-query != "" : TouchArea {
+                    width: 18px;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.search-query = "";
+                        root.search-changed("");
+                    }
+                    VectorIcon {
+                        path: Icons.close;
+                        icon-color: Theme.muted;
+                        icon-size: 14px;
+                        x: 2px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+            }
+        }
+
+        // Filter chips
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            vertical-stretch: 0;
+
+            FilterChip {
+                label: "Все";
+                active: root.active-filter == 0;
+                clicked => { root.active-filter = 0; root.filter-changed(0); }
+            }
+            FilterChip {
+                label: "Личные";
+                active: root.active-filter == 1;
+                clicked => { root.active-filter = 1; root.filter-changed(1); }
+            }
+            FilterChip {
+                label: "Группы";
+                active: root.active-filter == 2;
+                clicked => { root.active-filter = 2; root.filter-changed(2); }
+            }
+        }
+
+        // Pinned Local Broadcast card ("Локальный эфир (Рядом)")
+        NearbyCard {
+            vertical-stretch: 0;
+            preview: root.nearby-preview;
+            time: root.nearby-time;
+            unread: root.nearby-unread;
+            node-count: root.node-count;
+            radius-label: root.radius-label;
+            selected: root.selected-chat-id == "nearby";
+            clicked => { root.select-chat("nearby"); }
+        }
+
+        // Section label
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-top: 2px;
+            spacing: 6px;
+            alignment: start;
+            vertical-stretch: 0;
+
+            Text {
+                text: "ЧАТЫ И ГРУППЫ";
+                color: Theme.muted;
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 0.5px;
+            }
+            if root.chats.length > 0 : Text {
+                text: root.chats.length;
+                color: Theme.muted;
+                font-size: 11px;
+            }
+        }
+
+        // Scrollable chat list & discovered LAN peers
+        Flickable {
+            vertical-stretch: 1;
+            viewport-height: list-layout.preferred-height;
+
+            list-layout := VerticalLayout {
+                spacing: 6px;
+                width: parent.width;
+                alignment: start;
+
+                for chat in root.chats : ChatRowItem {
+                    chat: chat;
+                    selected: chat.id == root.selected-chat-id;
+                    clicked => { root.select-chat(chat.id); }
+                }
+
+                if root.chats.length == 0 : Rectangle {
+                    height: 150px;
+                    border-radius: 18px;
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.card-line;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        padding: 16px;
+
+                        Text {
+                            text: root.search-query != "" ? "Ничего не найдено" : "Нет личных чатов";
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: root.search-query != ""
+                                ? "Попробуйте изменить поисковый запрос"
+                                : "Добавьте собеседника по QR-коду, чтобы общаться с E2EE-шифрованием.";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                if root.peers.length > 0 : VerticalLayout {
+                    padding-top: 8px;
+                    spacing: 5px;
+
+                    Text {
+                        text: "ОБНАРУЖЕННЫЕ P2P-ПИРЫ";
+                        color: Theme.muted;
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        letter-spacing: 0.5px;
+                    }
+
+                    for peer in root.peers : Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: Theme.card-line;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+
+                            VectorIcon {
+                                path: Icons.wifi-lan;
+                                icon-color: peer.active ? Theme.online : Theme.muted;
+                                icon-size: 16px;
+                                horizontal-stretch: 0;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: peer.name;
+                                    color: Theme.text;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: peer.transport + " • " + peer.endpoint;
+                                    color: Theme.muted;
+                                    font-size: 10.5px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

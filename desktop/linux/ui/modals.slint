@@ -1,0 +1,450 @@
+import { Theme } from "theme.slint";
+import { Icons, VectorIcon } from "icons.slint";
+import { DiagnosticsData } from "types.slint";
+import { ActionButton } from "components.slint";
+
+component ModalFrame inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <length> card-width: 420px;
+    callback close();
+
+    background: #00000088;
+
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    Rectangle {
+        width: round(min(root.card-width, parent.width - 36px) / 2px) * 2px;
+        height: round(min(modal-layout.preferred-height, parent.height - 40px) / 2px) * 2px;
+        x: round((parent.width - self.width) / 2px) * 1px;
+        y: round((parent.height - self.height) / 2px) * 1px;
+        border-radius: Theme.radius-modal;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.card-line;
+
+        // Absorb clicks inside the dialog card
+        TouchArea {}
+
+        modal-layout := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: root.title;
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 700;
+                    }
+                    if root.subtitle != "" : Text {
+                        text: root.subtitle;
+                        color: Theme.muted;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                TouchArea {
+                    width: 28px; height: 28px;
+                    horizontal-stretch: 0;
+                    mouse-cursor: pointer;
+                    clicked => { root.close(); }
+                    VectorIcon { path: Icons.close; icon-color: Theme.muted; icon-size: 18px; x: 5px; y: 5px; }
+                }
+            }
+
+            @children
+        }
+    }
+}
+
+export component OnboardingOverlay inherits Rectangle {
+    in-out property <string> nickname: "";
+    in property <string> error-text: "";
+    in property <bool> busy: false;
+    callback start-onboarding(string);
+
+    background: Theme.surface;
+
+    Rectangle {
+        width: min(440px, parent.width - 40px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 22px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.card-line;
+
+        VerticalLayout {
+            padding: 28px;
+            spacing: 16px;
+
+            Rectangle {
+                width: 60px; height: 60px;
+                border-radius: 17px;
+                background: Theme.accent;
+
+                VectorIcon {
+                    path: Icons.graphic-eq;
+                    icon-color: #FFFFFF;
+                    icon-size: 30px;
+                    x: 15px; y: 15px;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Relay"; color: Theme.text; font-size: 28px; font-weight: 700; }
+                Text {
+                    text: "Автономный P2P-мессенджер с E2EE-шифрованием для Linux. Без серверов, аккаунтов и номера телефона.";
+                    color: Theme.muted;
+                    font-size: 13.5px;
+                    wrap: word-wrap;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "КАК ВАС ПОДПИСАТЬ В ЭФИРЕ";
+                    color: Theme.muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                    letter-spacing: 0.4px;
+                }
+                Rectangle {
+                    height: 44px;
+                    border-radius: Theme.radius-input;
+                    background: Theme.surface-alt;
+                    border-width: 1px;
+                    border-color: nick-input.has-focus ? Theme.accent : Theme.line;
+
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            if root.nickname == "" : Text {
+                                text: "Например, Миша";
+                                color: Theme.muted;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                width: parent.width; height: parent.height;
+                            }
+                            nick-input := TextInput {
+                                text <=> root.nickname;
+                                color: Theme.text;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                width: parent.width; height: parent.height;
+                                accepted => { if (root.nickname != "") { root.start-onboarding(root.nickname); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                VectorIcon { path: Icons.check; icon-color: Theme.online; icon-size: 14px; y: 2px; horizontal-stretch: 0; }
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Ключи Ed25519 / X25519 защищены Secret Service (GNOME Keyring)";
+                    color: Theme.muted;
+                    font-size: 11.5px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.error-text != "" : Text {
+                text: root.error-text;
+                color: Theme.danger;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            ActionButton {
+                label: root.busy ? "Генерация ключей…" : "Начать общение";
+                primary: true;
+                enabled: !root.busy && root.nickname != "";
+                clicked => { root.start-onboarding(root.nickname); }
+            }
+        }
+    }
+}
+
+export component QrModal inherits ModalFrame {
+    in property <image> qr-image;
+    in property <string> qr-payload: "";
+    in property <string> fingerprint-short: "";
+    callback copy-payload();
+    callback copy-fingerprint();
+
+    card-width: 370px;
+
+    Rectangle {
+        width: 210px; height: 210px;
+        x: (parent.width - self.width) / 2;
+        border-radius: 18px;
+        background: #FFFFFF;
+        border-width: 1px;
+        border-color: Theme.card-line;
+
+        Image {
+            width: 182px; height: 182px;
+            x: 14px; y: 14px;
+            source: root.qr-image;
+            image-rendering: pixelated;
+        }
+    }
+
+    if root.fingerprint-short != "" : Rectangle {
+        height: 30px;
+        border-radius: 9px;
+        background: Theme.surface-alt;
+        Text {
+            text: root.fingerprint-short;
+            color: Theme.muted;
+            font-size: 11.5px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width; height: parent.height;
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.copy-fingerprint(); } }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        ActionButton { label: "Копировать QR"; primary: false; horizontal-stretch: 1; clicked => { root.copy-payload(); } }
+        ActionButton { label: "Закрыть"; primary: true; horizontal-stretch: 1; clicked => { root.close(); } }
+    }
+}
+
+export component CreateGroupModal inherits ModalFrame {
+    in-out property <string> group-name: "";
+    in property <string> error-text: "";
+    callback create(string);
+
+    title: "Создать группу";
+    subtitle: "Приватная зашифрованная группа с ключами Sender Keys.";
+
+    Rectangle {
+        height: 42px;
+        border-radius: 12px;
+        background: Theme.surface-alt;
+        border-width: 1px;
+        border-color: grp-input.has-focus ? Theme.accent : Theme.line;
+
+        HorizontalLayout {
+            padding-left: 12px; padding-right: 12px;
+            Rectangle {
+                horizontal-stretch: 1;
+                if root.group-name == "" : Text {
+                    text: "Название группы";
+                    color: Theme.muted;
+                    font-size: 13.5px;
+                    vertical-alignment: center;
+                    width: parent.width; height: parent.height;
+                }
+                grp-input := TextInput {
+                    text <=> root.group-name;
+                    color: Theme.text;
+                    font-size: 13.5px;
+                    vertical-alignment: center;
+                    width: parent.width; height: parent.height;
+                    accepted => { if (root.group-name != "") { root.create(root.group-name); } }
+                }
+            }
+        }
+    }
+
+    if root.error-text != "" : Text { text: root.error-text; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+
+    HorizontalLayout {
+        spacing: 8px;
+        ActionButton { label: "Отмена"; primary: false; horizontal-stretch: 1; clicked => { root.close(); } }
+        ActionButton { label: "Создать"; primary: true; enabled: root.group-name != ""; horizontal-stretch: 1; clicked => { root.create(root.group-name); } }
+    }
+}
+
+export component AddContactModal inherits ModalFrame {
+    in-out property <string> qr-input-text: "";
+    in property <string> error-text: "";
+    callback submit(string);
+
+    title: "Добавить контакт или группу";
+    subtitle: "Вставьте содержимое QR-кода Relay (`relay://...`).";
+    card-width: 460px;
+
+    Rectangle {
+        height: 92px;
+        border-radius: 12px;
+        background: Theme.surface-alt;
+        border-width: 1px;
+        border-color: qr-ta.has-focus ? Theme.accent : Theme.line;
+
+        HorizontalLayout {
+            padding: 10px;
+            Rectangle {
+                horizontal-stretch: 1;
+                if root.qr-input-text == "" : Text {
+                    text: "relay://contact/... или relay://group/...";
+                    color: Theme.muted;
+                    font-size: 12.5px;
+                    width: parent.width;
+                }
+                qr-ta := TextInput {
+                    text <=> root.qr-input-text;
+                    color: Theme.text;
+                    font-size: 12.5px;
+                    single-line: false;
+                    wrap: word-wrap;
+                    width: parent.width; height: parent.height;
+                }
+            }
+        }
+    }
+
+    if root.error-text != "" : Text { text: root.error-text; color: Theme.danger; font-size: 12px; wrap: word-wrap; }
+
+    HorizontalLayout {
+        spacing: 8px;
+        ActionButton { label: "Отмена"; primary: false; horizontal-stretch: 1; clicked => { root.close(); } }
+        ActionButton { label: "Добавить"; primary: true; enabled: root.qr-input-text != ""; horizontal-stretch: 1; clicked => { root.submit(root.qr-input-text); } }
+    }
+}
+
+component DiagRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> accent: false;
+
+    height: 36px;
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 14px;
+        Text { text: root.label; color: Theme.muted; font-size: 12.5px; horizontal-stretch: 1; vertical-alignment: center; }
+        Text { text: root.value; color: root.accent ? Theme.accent : Theme.text; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+    }
+}
+
+export component DiagnosticsModal inherits ModalFrame {
+    in property <DiagnosticsData> data;
+    in-out property <string> peer-addr: "127.0.0.1:47471";
+    callback connect-peer(string);
+
+    title: "Диагностика эфира";
+    subtitle: "Состояние локального P2P/LAN транспорта и транзитного буфера";
+    card-width: 460px;
+
+    Rectangle {
+        border-radius: 14px;
+        background: Theme.surface-alt;
+        border-width: 1px;
+        border-color: Theme.card-line;
+
+        VerticalLayout {
+            DiagRow { label: "Mesh-узел"; value: root.data.mesh-active ? "активен" : "остановлен"; accent: root.data.mesh-active; }
+            Rectangle { height: 1px; background: Theme.line; }
+            DiagRow { label: "Bluetooth LE (BlueZ)"; value: root.data.ble-active ? (root.data.ble-peers + " рядом") : "выключен"; accent: root.data.ble-active; }
+            Rectangle { height: 1px; background: Theme.line; }
+            DiagRow { label: "Узлов рядом (LAN)"; value: root.data.lan-peers + " подключено"; accent: root.data.lan-peers > 0; }
+            Rectangle { height: 1px; background: Theme.line; }
+            DiagRow { label: "TCP-транспорт"; value: root.data.lan-listening ? "порт " + root.data.lan-port : "выключен"; accent: root.data.lan-listening; }
+            Rectangle { height: 1px; background: Theme.line; }
+            DiagRow { label: "Транзитный буфер"; value: root.data.relay-pool-label; }
+            Rectangle { height: 1px; background: Theme.line; }
+            DiagRow { label: "Очередь исходящих"; value: root.data.outbox-label; }
+            Rectangle { height: 1px; background: Theme.line; }
+            DiagRow { label: "Активные сессии E2EE"; value: root.data.active-sessions; accent: root.data.active-sessions > 0; }
+            Rectangle { height: 1px; background: Theme.line; }
+            DiagRow { label: "Адаптивный PoW"; value: root.data.pow-label; }
+            Rectangle { height: 1px; background: Theme.line; }
+            DiagRow { label: "Хранилище ключей"; value: root.data.keyring-backend; accent: true; }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 40px;
+            border-radius: 12px;
+            background: Theme.surface-alt;
+            border-width: 1px;
+            border-color: peer-input.has-focus ? Theme.accent : Theme.card-line;
+
+            peer-input := TextInput {
+                text <=> root.peer-addr;
+                color: Theme.text;
+                font-size: 13px;
+                vertical-alignment: center;
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                accepted => { root.connect-peer(self.text); }
+            }
+        }
+        ActionButton {
+            label: "Подключить";
+            primary: true;
+            horizontal-stretch: 0;
+            clicked => { root.connect-peer(root.peer-addr); }
+        }
+    }
+
+    Text {
+        text: "Для подключения к Android-эмулятору выполните adb forward tcp:47471 tcp:47471 и нажмите «Подключить».";
+        color: Theme.muted;
+        font-size: 11px;
+        wrap: word-wrap;
+    }
+
+    ActionButton { label: "Закрыть"; primary: false; clicked => { root.close(); } }
+}
+
+export component AutoDeleteModal inherits ModalFrame {
+    in property <int> current-seconds: 0;
+    callback select-duration(int);
+
+    title: "Автоудаление сообщений";
+    subtitle: "Сообщения удалятся после прочтения спустя выбранное время.";
+    card-width: 360px;
+
+    VerticalLayout {
+        spacing: 6px;
+        ActionButton { label: "Выключено"; primary: root.current-seconds == 0; clicked => { root.select-duration(0); } }
+        ActionButton { label: "5 минут"; primary: root.current-seconds == 300; clicked => { root.select-duration(300); } }
+        ActionButton { label: "1 час"; primary: root.current-seconds == 3600; clicked => { root.select-duration(3600); } }
+        ActionButton { label: "1 день"; primary: root.current-seconds == 86400; clicked => { root.select-duration(86400); } }
+        ActionButton { label: "7 дней"; primary: root.current-seconds == 604800; clicked => { root.select-duration(604800); } }
+    }
+}
+
+export component ConfirmModal inherits ModalFrame {
+    in property <string> message;
+    in property <string> confirm-label: "Подтвердить";
+    in property <bool> is-danger: true;
+    callback confirm();
+
+    card-width: 380px;
+
+    Text {
+        text: root.message;
+        color: Theme.muted;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        ActionButton { label: "Отмена"; primary: false; horizontal-stretch: 1; clicked => { root.close(); } }
+        ActionButton { label: root.confirm-label; primary: !root.is-danger; danger: root.is-danger; horizontal-stretch: 1; clicked => { root.confirm(); } }
+    }
+}

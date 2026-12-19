@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Relay
+GenericName=Mesh Messenger
+Comment=Offline-first, serverless encrypted mesh messenger
+Exec=relay-desktop
+Icon=relay
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=relay;mesh;messenger;p2p;e2ee;offline;
+StartupNotify=true
+StartupWMClass=relay-desktop
+X-GNOME-UsesNotifications=true

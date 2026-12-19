@@ -1,0 +1,385 @@
+import { Theme } from "theme.slint";
+import { Icons, VectorIcon } from "icons.slint";
+import { ChatItem } from "types.slint";
+
+export component MeshAvatar inherits Rectangle {
+    in property <string> initials: "R";
+    in property <int> color-idx: 0;
+    in property <length> avatar-size: 48px;
+    in property <bool> is-broadcast: false;
+
+    width: avatar-size;
+    height: avatar-size;
+    border-radius: avatar-size / 2;
+    background: is-broadcast ? Theme.accent
+        : @linear-gradient(135deg, Theme.avatar-top(color-idx), Theme.avatar-bottom(color-idx));
+
+    if is-broadcast : VectorIcon {
+        path: Icons.campaign;
+        icon-color: #FFFFFF;
+        icon-size: root.avatar-size * 0.5;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    if !is-broadcast : Text {
+        text: root.initials;
+        color: #FFFFFF;
+        font-size: root.avatar-size * 0.34;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+}
+
+export component LocalPulseDot inherits Rectangle {
+    in property <bool> active: false;
+    in property <color> dot-color: Theme.online;
+
+    width: 10px;
+    height: 10px;
+    background: transparent;
+
+    Rectangle {
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: root.dot-color;
+        opacity: root.active ? 0.25 : 0.0;
+    }
+
+    Rectangle {
+        width: 7px;
+        height: 7px;
+        x: 1.5px;
+        y: 1.5px;
+        border-radius: 3.5px;
+        background: root.active ? root.dot-color : Theme.muted;
+    }
+}
+
+export component HeaderIconButton inherits Rectangle {
+    in property <string> icon-path;
+    in property <color> icon-tint: Theme.accent;
+    in property <length> btn-size: 36px;
+    in property <length> glyph-size: 18px;
+    callback clicked();
+
+    width: btn-size;
+    height: btn-size;
+    border-radius: btn-size / 2;
+    background: ta.has-hover ? Theme.surface-alt : Theme.card;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.accent : Theme.card-line;
+
+    animate background { duration: 140ms; }
+    animate border-color { duration: 140ms; }
+
+    VectorIcon {
+        path: root.icon-path;
+        icon-color: root.icon-tint;
+        icon-size: root.glyph-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component DeliveryTicks inherits Rectangle {
+    // 0 = Queued, 1 = Sent, 2 = Delivered, 3 = Failed, 4 = Received
+    in property <int> status: 0;
+    in property <color> tint: Theme.outgoing-sub;
+    in property <color> delivered-tint: Theme.outgoing-sub;
+
+    width: status == 4 ? 0px : 15px;
+    height: 14px;
+    background: transparent;
+
+    if status == 0 : VectorIcon {
+        path: Icons.clock;
+        icon-color: root.tint;
+        icon-size: 12px;
+        y: 1px;
+    }
+    if status == 1 : VectorIcon {
+        path: Icons.check;
+        icon-color: root.tint;
+        icon-size: 13px;
+        y: 0.5px;
+    }
+    if status == 2 : VectorIcon {
+        path: Icons.done-all;
+        icon-color: root.delivered-tint;
+        icon-size: 14px;
+    }
+    if status == 3 : VectorIcon {
+        path: Icons.error;
+        icon-color: Theme.danger;
+        icon-size: 12px;
+        y: 1px;
+    }
+}
+
+export component SecurityBadge inherits Rectangle {
+    // 0 = Direct (E2EE), 1 = Group (SENDER KEY), 2 = Broadcast (SIGNED)
+    in property <int> kind: 0;
+
+    height: 24px;
+    border-radius: 12px;
+    background: Theme.surface-alt;
+    border-width: 1px;
+    border-color: Theme.line;
+    horizontal-stretch: 0;
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 10px;
+        spacing: 5px;
+        alignment: center;
+
+        Rectangle {
+            width: 12px;
+            height: 22px;
+            background: transparent;
+            VectorIcon {
+                path: root.kind == 2 ? Icons.verified : (root.kind == 1 ? Icons.groups : Icons.lock);
+                icon-color: root.kind == 0 ? Theme.online : Theme.accent;
+                icon-size: 12px;
+                x: 0px;
+                y: 5px;
+            }
+        }
+        Text {
+            text: root.kind == 2 ? "SIGNED" : (root.kind == 1 ? "SENDER KEY" : "E2EE");
+            color: root.kind == 0 ? Theme.online : Theme.accent;
+            font-size: 10.5px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component TgSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    width: 44px;
+    height: 26px;
+    border-radius: 13px;
+    background: checked ? Theme.online : Theme.line;
+
+    animate background { duration: 150ms; }
+
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        y: 3px;
+        x: root.checked ? 21px : 3px;
+        border-radius: 10px;
+        background: #FFFFFF;
+
+        animate x { duration: 160ms; easing: ease-out; }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component FilterChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 14px;
+    background: active ? Theme.accent : (ta.has-hover ? Theme.surface-alt : Theme.card);
+    border-width: 1px;
+    border-color: active ? Theme.accent : Theme.card-line;
+
+    animate background { duration: 120ms; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.active ? #FFFFFF : Theme.muted;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: true;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 12px;
+    background: !enabled ? Theme.line
+        : (danger ? Theme.danger : (primary ? Theme.accent : Theme.surface-alt));
+    border-width: primary || danger ? 0px : 1px;
+    border-color: Theme.card-line;
+    opacity: ta.pressed && enabled ? 0.86 : (ta.has-hover && enabled ? 0.94 : 1.0);
+
+    animate opacity { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: !root.enabled ? Theme.muted : (root.primary || root.danger ? #FFFFFF : Theme.text);
+            font-size: 13.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+}
+
+export component EmptyDetailView inherits Rectangle {
+    in property <bool> mesh-active: false;
+    in property <int> node-count: 0;
+    in property <string> node-summary: "0 узлов рядом";
+    callback open-add-contact();
+    callback open-nearby();
+
+    background: Theme.chat-bg;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+
+        Rectangle {
+            width: 84px;
+            height: 84px;
+            x: (parent.width - self.width) / 2;
+            border-radius: 24px;
+            background: #0B0B0E;
+            border-width: 1.5px;
+            border-color: #FFFFFF1F;
+
+            // Concentric radio rings matching website/assets/logo.svg
+            Rectangle {
+                width: 50px; height: 50px;
+                x: 17px; y: 17px;
+                border-radius: 25px;
+                background: transparent;
+                border-width: 2.5px;
+                border-color: #2EA6FFE6;
+            }
+            Rectangle {
+                width: 28px; height: 28px;
+                x: 28px; y: 28px;
+                border-radius: 14px;
+                background: transparent;
+                border-width: 2.2px;
+                border-color: #FFFFFF73;
+            }
+            Rectangle {
+                width: 10px; height: 10px;
+                x: 37px; y: 37px;
+                border-radius: 5px;
+                background: #FFFFFF;
+            }
+        }
+
+        Text {
+            text: "Relay Desktop";
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Выберите чат слева или откройте «Локальный эфир», чтобы начать общение с E2EE-шифрованием.";
+            color: Theme.muted;
+            font-size: 13.5px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            width: 340px;
+            x: (parent.width - self.width) / 2;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                height: 30px;
+                border-radius: 15px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.card-line;
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 7px;
+                    padding-left: 13px;
+                    padding-right: 14px;
+
+                    LocalPulseDot {
+                        active: root.mesh-active;
+                        dot-color: root.mesh-active ? Theme.online : Theme.muted;
+                        horizontal-stretch: 0;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: root.mesh-active ? "Mesh активен • " + root.node-summary : "Mesh в ожидании • " + root.node-summary;
+                        color: root.mesh-active ? Theme.accent : Theme.muted;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+
+            ActionButton {
+                label: "Локальный эфир";
+                primary: true;
+                clicked => { root.open-nearby(); }
+            }
+            ActionButton {
+                label: "Добавить по QR";
+                primary: false;
+                clicked => { root.open-add-contact(); }
+            }
+        }
+    }
+}

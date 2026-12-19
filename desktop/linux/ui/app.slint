@@ -1,0 +1,333 @@
+import { Theme } from "theme.slint";
+import { ChatItem, MessageItem, PeerItem, DiagnosticsData } from "types.slint";
+import { EmptyDetailView } from "components.slint";
+import { Sidebar } from "sidebar.slint";
+import { ChatPane } from "chat_pane.slint";
+import { SettingsModal } from "settings_modal.slint";
+import {
+    OnboardingOverlay,
+    QrModal,
+    CreateGroupModal,
+    AddContactModal,
+    DiagnosticsModal,
+    AutoDeleteModal,
+    ConfirmModal
+} from "modals.slint";
+
+export { Theme, ChatItem, MessageItem, PeerItem, DiagnosticsData }
+
+export component MainWindow inherits Window {
+    title: "Relay";
+    min-width: 420px;
+    min-height: 520px;
+    preferred-width: 1080px;
+    preferred-height: 720px;
+    background: Theme.grouped;
+
+    // Responsive breakpoint: collapse to single column when narrow
+    property <bool> is-compact: root.width < 720px;
+
+    // App state
+    in-out property <bool> needs-onboarding: false;
+    in-out property <bool> onboarding-busy: false;
+    in-out property <string> onboarding-error: "";
+    in-out property <string> onboarding-nickname: "";
+
+    in-out property <bool> mesh-active: false;
+    in-out property <int> node-count: 0;
+    in-out property <string> node-summary: "0 узлов рядом";
+    in-out property <string> radius-label: "0 узлов в радиусе 2 прыжков";
+    in-out property <string> nearby-preview: "Пока тихо. Отправьте первую передачу в эфир.";
+    in-out property <string> nearby-time: "";
+    in-out property <int> nearby-unread: 0;
+
+    in-out property <string> selected-chat-id: "";
+    in-out property <ChatItem> selected-chat;
+    in-out property <string> selected-chat-subtitle: "";
+    in-out property <bool> selected-chat-dot-active: false;
+    in-out property <string> search-query: "";
+    in-out property <int> active-filter: 0;
+    in-out property <[ChatItem]> chats: [];
+    in-out property <[PeerItem]> peers: [];
+    in-out property <[MessageItem]> messages: [];
+    in-out property <string> composer-text: "";
+    in-out property <bool> drag-over: false;
+
+    in-out property <bool> has-reply: false;
+    in-out property <string> reply-sender: "";
+    in-out property <string> reply-preview: "";
+
+    // Modals: "" | "settings" | "my-qr" | "group-qr" | "create-group" | "add-contact" | "diagnostics" | "auto-delete" | "delete-chat" | "leave-group" | "wipe"
+    in-out property <string> active-modal: "";
+    in-out property <string> modal-error: "";
+    in-out property <image> qr-image;
+    in-out property <string> qr-title: "Мой QR-код";
+    in-out property <string> qr-subtitle: "Покажите этот код собеседнику для обмена ключами";
+    in-out property <string> qr-payload: "";
+    in-out property <string> fingerprint-short: "ed25519: …";
+
+    in-out property <string> my-nickname: "Relay";
+    in-out property <string> my-initials: "R";
+    in-out property <int> my-avatar-idx: 0;
+    in-out property <string> keyring-backend: "Secret Service";
+    in-out property <string> relay-pool-bytes: "0 Б";
+    in-out property <bool> relay-enabled: true;
+    in-out property <bool> broadcast-visible: true;
+    in-out property <bool> ack-enabled: true;
+    in-out property <bool> close-to-tray: true;
+    in-out property <int> theme-mode: 2;
+    in-out property <int> current-auto-delete-sec: 0;
+
+    in-out property <DiagnosticsData> diagnostics;
+    in-out property <string> peer-addr-input: "127.0.0.1:47471";
+    in-out property <string> toast-text: "";
+
+    // Callbacks handled in Rust
+    callback onboarding-start(string);
+    callback select-chat(string);
+    callback close-chat();
+    callback search-changed(string);
+    callback filter-changed(int);
+    callback send-message(string);
+    callback attach-file();
+    callback reply-to-message(MessageItem);
+    callback cancel-reply();
+    callback copy-text(string);
+    callback open-media(string);
+    callback revoke-message(string);
+    callback open-my-qr();
+    callback open-group-qr();
+    callback open-diagnostics();
+    callback connect-peer(string);
+    callback create-group(string);
+    callback submit-qr(string);
+    callback set-auto-delete(int);
+    callback confirm-delete-chat();
+    callback confirm-leave-group();
+    callback confirm-wipe();
+    callback save-nickname(string);
+    callback copy-fingerprint();
+    callback copy-qr-payload();
+    callback rotate-keys();
+    callback toggle-relay(bool);
+    callback toggle-broadcast(bool);
+    callback toggle-ack(bool);
+    callback toggle-tray(bool);
+    callback set-theme-mode(int);
+    callback clear-relay-pool();
+
+    // Global keyboard shortcuts (Ctrl+K, Ctrl+F, Esc)
+    key-scope := FocusScope {
+        width: parent.width;
+        height: parent.height;
+
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "k" || event.text == "K" || event.text == "f" || event.text == "F")) {
+                sidebar.focus-search();
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                if (root.active-modal != "") {
+                    root.active-modal = "";
+                    root.modal-error = "";
+                    return accept;
+                }
+                if (root.selected-chat-id != "") {
+                    root.close-chat();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        // Master-detail split layout
+        HorizontalLayout {
+            width: parent.width;
+            height: parent.height;
+
+            sidebar := Sidebar {
+                visible: !root.is-compact || root.selected-chat-id == "";
+                width: root.is-compact ? parent.width : min(348px, max(280px, parent.width * 0.32));
+                mesh-active: root.mesh-active;
+                node-count: root.node-count;
+                node-summary: root.node-summary;
+                radius-label: root.radius-label;
+                nearby-preview: root.nearby-preview;
+                nearby-time: root.nearby-time;
+                nearby-unread: root.nearby-unread;
+                selected-chat-id: root.selected-chat-id;
+                search-query <=> root.search-query;
+                active-filter <=> root.active-filter;
+                chats: root.chats;
+                peers: root.peers;
+
+                select-chat(id) => { root.select-chat(id); }
+                search-changed(q) => { root.search-changed(q); }
+                filter-changed(f) => { root.filter-changed(f); }
+                open-diagnostics => { root.open-diagnostics(); root.active-modal = "diagnostics"; }
+                open-create-group => { root.modal-error = ""; root.active-modal = "create-group"; }
+                open-my-qr => { root.open-my-qr(); }
+                open-add-contact => { root.modal-error = ""; root.active-modal = "add-contact"; }
+                open-settings => { root.active-modal = "settings"; }
+            }
+
+            if !root.is-compact || root.selected-chat-id != "" : Rectangle {
+                horizontal-stretch: 1;
+
+                if root.selected-chat-id == "" : EmptyDetailView {
+                    width: parent.width;
+                    height: parent.height;
+                    mesh-active: root.mesh-active;
+                    node-count: root.node-count;
+                    node-summary: root.node-summary;
+                    open-nearby => { root.select-chat("nearby"); }
+                    open-add-contact => { root.modal-error = ""; root.active-modal = "add-contact"; }
+                }
+
+                if root.selected-chat-id != "" : ChatPane {
+                    width: parent.width;
+                    height: parent.height;
+                    chat: root.selected-chat;
+                    subtitle: root.selected-chat-subtitle;
+                    show-back: root.is-compact;
+                    dot-active: root.selected-chat-dot-active;
+                    drag-over: root.drag-over;
+                    has-reply: root.has-reply;
+                    reply-sender: root.reply-sender;
+                    reply-preview: root.reply-preview;
+                    messages: root.messages;
+                    composer-text <=> root.composer-text;
+
+                    back-clicked => { root.close-chat(); }
+                    send-message(t) => { root.send-message(t); }
+                    attach-file => { root.attach-file(); }
+                    open-group-qr => { root.open-group-qr(); }
+                    open-auto-delete => { root.active-modal = "auto-delete"; }
+                    open-delete-chat => { root.active-modal = "delete-chat"; }
+                    open-leave-group => { root.active-modal = "leave-group"; }
+                    reply-to-message(m) => { root.reply-to-message(m); }
+                    cancel-reply => { root.cancel-reply(); }
+                    copy-text(t) => { root.copy-text(t); }
+                    open-media(p) => { root.open-media(p); }
+                    revoke-message(id) => { root.revoke-message(id); }
+                }
+            }
+        }
+    }
+
+    // Modals
+    if root.active-modal == "settings" : SettingsModal {
+        nickname <=> root.my-nickname;
+        initials: root.my-initials;
+        avatar-idx: root.my-avatar-idx;
+        fingerprint-short: root.fingerprint-short;
+        keyring-backend: root.keyring-backend;
+        relay-pool-bytes: root.relay-pool-bytes;
+        relay-enabled <=> root.relay-enabled;
+        broadcast-visible <=> root.broadcast-visible;
+        ack-enabled <=> root.ack-enabled;
+        close-to-tray <=> root.close-to-tray;
+        theme-mode <=> root.theme-mode;
+        close => { root.active-modal = ""; }
+        save-nickname(n) => { root.save-nickname(n); }
+        copy-fingerprint => { root.copy-fingerprint(); }
+        rotate-keys => { root.rotate-keys(); }
+        toggle-relay(v) => { root.toggle-relay(v); }
+        toggle-broadcast(v) => { root.toggle-broadcast(v); }
+        toggle-ack(v) => { root.toggle-ack(v); }
+        toggle-tray(v) => { root.toggle-tray(v); }
+        set-theme(m) => { Theme.mode = m; root.theme-mode = m; root.set-theme-mode(m); }
+        clear-relay-pool => { root.clear-relay-pool(); }
+        request-wipe => { root.active-modal = "wipe"; }
+    }
+
+    if root.active-modal == "my-qr" || root.active-modal == "group-qr" : QrModal {
+        title: root.qr-title;
+        subtitle: root.qr-subtitle;
+        qr-image: root.qr-image;
+        qr-payload: root.qr-payload;
+        fingerprint-short: root.active-modal == "my-qr" ? root.fingerprint-short : "";
+        close => { root.active-modal = ""; }
+        copy-payload => { root.copy-qr-payload(); }
+        copy-fingerprint => { root.copy-fingerprint(); }
+    }
+
+    if root.active-modal == "create-group" : CreateGroupModal {
+        error-text: root.modal-error;
+        close => { root.active-modal = ""; root.modal-error = ""; }
+        create(name) => { root.create-group(name); }
+    }
+
+    if root.active-modal == "add-contact" : AddContactModal {
+        error-text: root.modal-error;
+        close => { root.active-modal = ""; root.modal-error = ""; }
+        submit(payload) => { root.submit-qr(payload); }
+    }
+
+    if root.active-modal == "diagnostics" : DiagnosticsModal {
+        data: root.diagnostics;
+        peer-addr <=> root.peer-addr-input;
+        close => { root.active-modal = ""; }
+        connect-peer(addr) => { root.connect-peer(addr); }
+    }
+
+    if root.active-modal == "auto-delete" : AutoDeleteModal {
+        current-seconds: root.current-auto-delete-sec;
+        close => { root.active-modal = ""; }
+        select-duration(sec) => { root.set-auto-delete(sec); root.active-modal = ""; }
+    }
+
+    if root.active-modal == "delete-chat" : ConfirmModal {
+        title: root.selected-chat.kind == 1 ? "Удалить группу?" : "Удалить чат?";
+        message: "История сообщений будет удалена локально с этого устройства.";
+        confirm-label: "Удалить";
+        close => { root.active-modal = ""; }
+        confirm => { root.confirm-delete-chat(); root.active-modal = ""; }
+    }
+
+    if root.active-modal == "leave-group" : ConfirmModal {
+        title: "Покинуть группу?";
+        message: "Вы больше не будете получать новые сообщения из этой группы.";
+        confirm-label: "Покинуть";
+        close => { root.active-modal = ""; }
+        confirm => { root.confirm-leave-group(); root.active-modal = ""; }
+    }
+
+    if root.active-modal == "wipe" : ConfirmModal {
+        title: "Удалить все ключи и чаты?";
+        message: "Это действие необратимо. Все ключи идентичности, контакты и сообщения будут безвозвратно удалены.";
+        confirm-label: "Стереть всё";
+        close => { root.active-modal = ""; }
+        confirm => { root.confirm-wipe(); root.active-modal = ""; }
+    }
+
+    // Onboarding overlay (first launch)
+    if root.needs-onboarding : OnboardingOverlay {
+        nickname <=> root.onboarding-nickname;
+        error-text: root.onboarding-error;
+        busy: root.onboarding-busy;
+        start-onboarding(n) => { root.onboarding-start(n); }
+    }
+
+    // Toast notification pill
+    if root.toast-text != "" : Rectangle {
+        y: parent.height - 76px;
+        x: (parent.width - self.width) / 2;
+        height: 36px;
+        border-radius: 18px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.accent;
+
+        HorizontalLayout {
+            padding-left: 16px; padding-right: 16px;
+            Text {
+                text: root.toast-text;
+                color: Theme.text;
+                font-size: 12.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

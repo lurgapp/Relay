@@ -1,0 +1,260 @@
+import { Theme } from "theme.slint";
+import { Icons, VectorIcon } from "icons.slint";
+import { ChatItem } from "types.slint";
+import { MeshAvatar, LocalPulseDot } from "components.slint";
+
+export component NearbyCard inherits Rectangle {
+    in property <string> preview: "Пока тихо. Отправьте первую передачу в эфир.";
+    in property <string> time: "";
+    in property <int> unread: 0;
+    in property <int> node-count: 0;
+    in property <string> radius-label: "0 узлов в радиусе 2 прыжков";
+    in property <bool> selected: false;
+    callback clicked();
+
+    border-radius: Theme.radius-nearby;
+    background: selected ? Theme.row-selected : (ta.has-hover ? Theme.surface-alt : Theme.card);
+    border-width: 1px;
+    border-color: selected ? Theme.accent : Theme.card-line;
+    vertical-stretch: 0;
+    height: card-layout.preferred-height;
+
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    card-layout := VerticalLayout {
+        padding: 13px;
+        spacing: 9px;
+
+        HorizontalLayout {
+            spacing: 11px;
+
+            Rectangle {
+                width: 42px;
+                height: 42px;
+                border-radius: 13px;
+                background: Theme.accent-soft;
+                horizontal-stretch: 0;
+
+                VectorIcon {
+                    path: Icons.graphic-eq;
+                    icon-color: Theme.accent;
+                    icon-size: 21px;
+                    x: 10px;
+                    y: 10px;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+
+                Text {
+                    text: "Локальный эфир (Рядом)";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    LocalPulseDot {
+                        active: root.node-count > 0;
+                        dot-color: root.node-count > 0 ? Theme.online : Theme.muted;
+                        horizontal-stretch: 0;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.radius-label;
+                        color: root.node-count > 0 ? Theme.accent : Theme.muted;
+                        font-size: 11.5px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 18px;
+                height: 42px;
+                background: transparent;
+                horizontal-stretch: 0;
+                VectorIcon {
+                    path: Icons.chevron-right;
+                    icon-color: Theme.muted;
+                    icon-size: 18px;
+                    x: 0px;
+                    y: 12px;
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.card-line; }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.preview;
+                color: Theme.muted;
+                font-size: 12.5px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if root.time != "" : Text {
+                text: root.time;
+                color: Theme.muted;
+                font-size: 11px;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            if root.unread > 0 : Rectangle {
+                height: 18px;
+                min-width: 18px;
+                border-radius: 9px;
+                background: Theme.accent;
+                horizontal-stretch: 0;
+
+                Text {
+                    text: root.unread > 99 ? "99+" : root.unread;
+                    color: #FFFFFF;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ChatRowItem inherits Rectangle {
+    in property <ChatItem> chat;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 68px;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-card;
+    background: selected ? Theme.row-selected : (ta.has-hover ? Theme.row-hover : Theme.card);
+    border-width: 1px;
+    border-color: selected ? Theme.accent : Theme.card-line;
+
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 12px;
+        spacing: 11px;
+
+        MeshAvatar {
+            initials: root.chat.initials;
+            color-idx: root.chat.avatar-idx;
+            is-broadcast: root.chat.kind == 2;
+            avatar-size: 46px;
+            horizontal-stretch: 0;
+            y: (parent.height - self.height) / 2;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            HorizontalLayout {
+                spacing: 5px;
+
+                if root.chat.kind == 1 : VectorIcon {
+                    path: Icons.groups;
+                    icon-color: Theme.accent;
+                    icon-size: 14px;
+                    horizontal-stretch: 0;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.chat.title;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if root.chat.kind == 1 : Rectangle {
+                    height: 16px;
+                    border-radius: 5px;
+                    background: Theme.accent-soft;
+                    horizontal-stretch: 0;
+
+                    HorizontalLayout {
+                        padding-left: 5px;
+                        padding-right: 5px;
+                        Text {
+                            text: "ГРУППА";
+                            color: Theme.accent;
+                            font-size: 8.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if root.chat.time != "" : Text {
+                    text: root.chat.time;
+                    color: root.chat.unread > 0 ? Theme.accent : Theme.muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.chat.preview;
+                    color: Theme.muted;
+                    font-size: 12.5px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if root.chat.unread > 0 : Rectangle {
+                    height: 19px;
+                    min-width: 19px;
+                    border-radius: 9.5px;
+                    background: Theme.accent;
+                    horizontal-stretch: 0;
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: root.chat.unread > 99 ? "99+" : root.chat.unread;
+                            color: #FFFFFF;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

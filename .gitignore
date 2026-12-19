@@ -1,5 +1,7 @@
 # Rust
 relay-core/target/
+desktop/*/target/
+desktop/*/dist/
 # Android / Gradle
 relay-android/.gradle/
 relay-android/.kotlin/
