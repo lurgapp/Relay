@@ -13,7 +13,8 @@ fn qr_roundtrip_and_tamper() {
 
     let mut tampered = identity.qr_payload();
     let last = tampered.pop().unwrap();
-    tampered.push(if last == 'A' { 'B' } else { 'A' });
+    // Signature is case-insensitive hex; flip to a guaranteed different nibble.
+    tampered.push(if last == '0' { '1' } else { '0' });
     assert!(parse_qr_payload(&tampered).is_err());
 
     // Legacy v1 base64url(JSON) QR format remains supported.
