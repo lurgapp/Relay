@@ -1,0 +1,133 @@
+import { Theme } from "theme.slint";
+import { Icons, VectorIcon } from "icons.slint";
+
+export component ChatComposer inherits Rectangle {
+    in property <bool> is-broadcast: false;
+    in-out property <string> text: "";
+
+    callback send-message(string);
+    callback attach-file();
+
+    public function focus-input() {
+        composer-input.focus();
+    }
+
+    min-height: 58px;
+    vertical-stretch: 0;
+    background: Theme.surface;
+
+    Rectangle { y: 0px; height: 1px; width: parent.width; background: Theme.line; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            min-height: 42px;
+            border-radius: 21px;
+            background: Theme.surface-alt;
+            border-width: 1px;
+            border-color: composer-input.has-focus ? Theme.accent : Theme.card-line;
+
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                padding-top: 3px;
+                padding-bottom: 3px;
+                spacing: 6px;
+
+                // Attach button
+                Rectangle {
+                    width: 36px; height: 36px;
+                    border-radius: 18px;
+                    horizontal-stretch: 0;
+                    background: attach-ta.has-hover ? Theme.accent-soft : transparent;
+                    opacity: root.is-broadcast ? 0.4 : 1.0;
+
+                    VectorIcon {
+                        path: Icons.attach;
+                        icon-color: Theme.muted;
+                        icon-size: 19px;
+                        x: 8.5px; y: 8.5px;
+                    }
+                    attach-ta := TouchArea {
+                        enabled: !root.is-broadcast;
+                        mouse-cursor: !root.is-broadcast ? pointer : default;
+                        clicked => { root.attach-file(); }
+                    }
+                }
+
+                // Text input (Enter = send, Shift+Enter = newline)
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 80px;
+                    height: max(36px, min(128px, composer-input.preferred-height + 16px));
+                    background: transparent;
+
+                    if root.text == "" : Text {
+                        text: "Сообщение… (Enter — отправить, Shift+Enter — строка)";
+                        color: Theme.muted;
+                        font-size: 13.5px;
+                        vertical-alignment: center;
+                        x: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+
+                    composer-input := TextInput {
+                        text <=> root.text;
+                        color: Theme.text;
+                        font-size: 14px;
+                        vertical-alignment: top;
+                        single-line: false;
+                        wrap: word-wrap;
+                        x: 4px;
+                        y: 8px;
+                        width: parent.width - 8px;
+                        height: parent.height - 16px;
+                        key-pressed(event) => {
+                            if (event.text == Key.Return && !event.modifiers.shift) {
+                                if (root.text != "") {
+                                    root.send-message(root.text);
+                                }
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                }
+
+                // Send circle button
+                Rectangle {
+                    width: 36px; height: 36px;
+                    border-radius: 18px;
+                    horizontal-stretch: 0;
+                    background: root.text != "" ? Theme.accent : Theme.line;
+
+                    animate background { duration: 120ms; }
+
+                    VectorIcon {
+                        path: Icons.send;
+                        icon-color: #FFFFFF;
+                        icon-size: 17px;
+                        x: 10px; y: 9.5px;
+                    }
+                    TouchArea {
+                        enabled: root.text != "";
+                        mouse-cursor: root.text != "" ? pointer : default;
+                        clicked => {
+                            if (root.text != "") {
+                                root.send-message(root.text);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

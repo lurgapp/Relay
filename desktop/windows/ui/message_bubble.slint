@@ -1,0 +1,313 @@
+import { Theme } from "theme.slint";
+import { Icons, VectorIcon } from "icons.slint";
+import { MessageItem } from "types.slint";
+import { DeliveryTicks } from "components.slint";
+
+export component MessageBubbleItem inherits VerticalLayout {
+    in property <MessageItem> msg;
+    in property <bool> show-sender: false;
+    callback reply-clicked(MessageItem);
+    callback copy-clicked(string);
+    callback open-media-clicked(string);
+    callback revoke-clicked(string);
+
+    padding-top: 2px;
+    padding-bottom: 2px;
+    vertical-stretch: 0;
+
+    // System message pill
+    if msg.kind == 4 : HorizontalLayout {
+        alignment: center;
+        padding-top: 3px;
+        padding-bottom: 3px;
+
+        Rectangle {
+            height: 24px;
+            border-radius: 12px;
+            background: Theme.surface-alt;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text {
+                    text: root.msg.text;
+                    color: Theme.muted;
+                    font-size: 11.5px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // Standard / media message bubble
+    if msg.kind != 4 : HorizontalLayout {
+        padding-left: msg.is-outgoing ? 80px : 14px;
+        padding-right: msg.is-outgoing ? 14px : 80px;
+        alignment: msg.is-outgoing ? end : start;
+
+        bubble := Rectangle {
+            max-width: 500px;
+            min-width: 72px;
+            background: msg.is-outgoing ? Theme.outgoing-bubble : Theme.incoming-bubble;
+            border-radius: Theme.radius-bubble;
+            border-width: (!msg.is-outgoing && !Theme.is-dark) ? 1px : 0px;
+            border-color: Theme.line;
+            height: bubble-content.preferred-height;
+
+            // Put hover detector UNDER bubble-content so it never swallows clicks!
+            hover-area := TouchArea {}
+
+            bubble-content := VerticalLayout {
+                padding-left: (msg.has-media-preview && msg.media-complete) ? 5px : 12px;
+                padding-right: (msg.has-media-preview && msg.media-complete) ? 5px : 12px;
+                padding-top: (msg.has-media-preview && msg.media-complete) ? 5px : 8px;
+                padding-bottom: 6px;
+                spacing: 4px;
+
+                if show-sender && !msg.is-outgoing : Text {
+                    text: msg.sender-name;
+                    color: Theme.sender-color(msg.sender-color-idx);
+                    font-size: 11.5px;
+                    font-weight: 700;
+                }
+
+                if msg.reply-to-id != "" : Rectangle {
+                    border-radius: 6px;
+                    background: Theme.accent-soft;
+
+                    HorizontalLayout {
+                        padding-left: 7px;
+                        padding-right: 8px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 7px;
+
+                        Rectangle {
+                            width: 2.5px;
+                            border-radius: 1.5px;
+                            background: Theme.accent;
+                            horizontal-stretch: 0;
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 1px;
+                            Text {
+                                text: msg.reply-sender != "" ? msg.reply-sender : "Ответ";
+                                color: Theme.accent;
+                                font-size: 11px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: msg.reply-preview;
+                                color: Theme.muted;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                // Inline Telegram-style preview for completed photos & videos
+                if msg.has-media-preview && msg.media-complete : Rectangle {
+                    property <float> aspect: msg.media-preview-width > 0 && msg.media-preview-height > 0
+                        ? msg.media-preview-height / msg.media-preview-width
+                        : 0.72;
+                    width: 280px;
+                    height: max(140px, min(260px, 280px * self.aspect));
+                    border-radius: 12px;
+                    clip: true;
+                    background: #0B1114;
+                    border-width: preview-ta.has-hover ? 1.5px : 0px;
+                    border-color: Theme.accent;
+
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: msg.media-preview;
+                        image-fit: cover;
+                    }
+
+                    // Hover dark sheen for instant clickability feedback
+                    if preview-ta.has-hover : Rectangle {
+                        width: parent.width;
+                        height: parent.height;
+                        background: #00000028;
+                    }
+
+                    // Center Play button badge for videos
+                    if msg.media-kind == 2 : Rectangle {
+                        width: 48px;
+                        height: 48px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 24px;
+                        background: preview-ta.has-hover ? #000000CC : #00000099;
+                        border-width: 1.5px;
+                        border-color: #FFFFFF55;
+
+                        VectorIcon {
+                            path: Icons.play;
+                            icon-color: #FFFFFF;
+                            icon-size: 26px;
+                            x: 13px;
+                            y: 11px;
+                        }
+                    }
+
+                    // Bottom-left kind/size badge
+                    Rectangle {
+                        x: 8px;
+                        y: parent.height - self.height - 8px;
+                        height: 20px;
+                        width: badge-lay.preferred-width;
+                        border-radius: 10px;
+                        background: #00000088;
+
+                        badge-lay := HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: msg.media-kind == 2 ? "Видео • " + msg.media-size : msg.media-size;
+                                color: #FFFFFFE8;
+                                font-size: 10.5px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    preview-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (root.msg.media-path != "") {
+                                root.open-media-clicked(root.msg.media-path);
+                            }
+                        }
+                    }
+                }
+
+                // Compact card for documents, incomplete transfers, or media without decoded thumbnail
+                if msg.media-name != "" && !(msg.has-media-preview && msg.media-complete) : Rectangle {
+                    border-radius: 11px;
+                    background: media-ta.has-hover && msg.media-complete && msg.media-path != ""
+                        ? Theme.surface-alt
+                        : Theme.accent-soft;
+
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 9px;
+
+                        Rectangle {
+                            width: 36px;
+                            height: 36px;
+                            border-radius: 10px;
+                            background: Theme.accent-soft;
+                            horizontal-stretch: 0;
+
+                            VectorIcon {
+                                path: msg.media-kind == 2 ? Icons.play
+                                    : (msg.media-kind == 1 ? Icons.image : Icons.file);
+                                icon-color: Theme.accent;
+                                icon-size: 20px;
+                                x: 8px;
+                                y: 8px;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: msg.media-name;
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                overflow: elide;
+                                max-width: 260px;
+                            }
+                            Text {
+                                text: msg.media-complete
+                                    ? (msg.media-kind == 2 ? "Видео • " + msg.media-size
+                                        : (msg.media-kind == 1 ? "Фото • " + msg.media-size : msg.media-size))
+                                    : msg.media-size + " • " + msg.media-progress-label;
+                                color: Theme.muted;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+
+                    media-ta := TouchArea {
+                        mouse-cursor: msg.media-complete && msg.media-path != "" ? pointer : default;
+                        clicked => {
+                            if (root.msg.media-complete && root.msg.media-path != "") {
+                                root.open-media-clicked(root.msg.media-path);
+                            }
+                        }
+                    }
+                }
+
+                if msg.text != "" : Text {
+                    text: msg.text;
+                    color: Theme.text;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 5px;
+                    padding-right: (msg.has-media-preview && msg.media-complete) ? 5px : 0px;
+
+                    HorizontalLayout {
+                        spacing: 2px;
+                        padding-right: 4px;
+                        opacity: hover-area.has-hover || reply-ta.has-hover || copy-ta.has-hover || revoke-ta.has-hover ? 1.0 : 0.45;
+                        animate opacity { duration: 100ms; }
+                        reply-ta := TouchArea {
+                            width: 22px; height: 20px;
+                            mouse-cursor: pointer;
+                            clicked => { root.reply-clicked(root.msg); }
+                            VectorIcon { path: Icons.reply; icon-color: Theme.muted; icon-size: 13px; x: 4.5px; y: 3.5px; }
+                        }
+                        copy-ta := TouchArea {
+                            width: msg.text != "" ? 22px : 0px;
+                            height: 20px;
+                            visible: msg.text != "";
+                            mouse-cursor: pointer;
+                            clicked => { root.copy-clicked(root.msg.text); }
+                            VectorIcon { path: Icons.copy; icon-color: Theme.muted; icon-size: 12px; x: 5px; y: 4px; }
+                        }
+                        revoke-ta := TouchArea {
+                            width: msg.is-outgoing ? 22px : 0px;
+                            height: 20px;
+                            visible: msg.is-outgoing;
+                            mouse-cursor: pointer;
+                            clicked => { root.revoke-clicked(root.msg.id); }
+                            VectorIcon { path: Icons.delete; icon-color: Theme.danger; icon-size: 12px; x: 5px; y: 4px; }
+                        }
+                    }
+
+                    if msg.ttl-label != "" : Text {
+                        text: msg.ttl-label;
+                        color: msg.is-outgoing ? Theme.outgoing-sub : Theme.muted;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: msg.time;
+                        color: msg.is-outgoing ? Theme.outgoing-sub : Theme.muted;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
+                    if msg.is-outgoing : DeliveryTicks {
+                        status: msg.status;
+                        tint: Theme.outgoing-sub;
+                        delivered-tint: Theme.outgoing-sub;
+                    }
+                }
+            }
+        }
+    }
+}

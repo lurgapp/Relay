@@ -1,0 +1,370 @@
+import { Theme } from "theme.slint";
+import { Icons, VectorIcon } from "icons.slint";
+
+export component MediaViewerOverlay inherits Rectangle {
+    in property <string> media-name: "";
+    in property <string> media-size: "";
+    in property <string> counter: "";
+    in property <bool> has-image: false;
+    in property <image> media-image;
+    in property <bool> is-video: false;
+    in property <bool> is-playing: false;
+    in property <bool> muted: false;
+    in property <bool> has-ffmpeg: true;
+    in property <bool> can-prev: false;
+    in property <bool> can-next: false;
+    in property <float> progress: 0.0;
+    in property <string> pos-label: "0:00";
+    in property <string> dur-label: "0:00";
+
+    callback close();
+    callback prev();
+    callback next();
+    callback toggle-play();
+    callback seek(float);
+    callback seek-delta(float);
+    callback toggle-mute();
+    callback save-clicked();
+    callback open-external();
+
+    background: #000000E8;
+
+    init => {
+        viewer-keys.focus();
+    }
+
+    viewer-keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            if (event.text == Key.LeftArrow && root.can-prev) {
+                root.prev();
+                return accept;
+            }
+            if (event.text == Key.RightArrow && root.can-next) {
+                root.next();
+                return accept;
+            }
+            if (event.text == " " && root.is-video && root.has-ffmpeg) {
+                root.toggle-play();
+                return accept;
+            }
+            if ((event.text == "m" || event.text == "M") && root.is-video) {
+                root.toggle-mute();
+                return accept;
+            }
+            if (event.modifiers.control && (event.text == "s" || event.text == "S")) {
+                root.save-clicked();
+                return accept;
+            }
+            return reject;
+        }
+
+        // Click background to close
+        TouchArea {
+            clicked => {
+                if (root.is-video && root.has-ffmpeg) {
+                    root.toggle-play();
+                } else {
+                    root.close();
+                }
+            }
+        }
+
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+
+            // Top bar
+            Rectangle {
+                height: 60px;
+                background: #00000099;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    alignment: stretch;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: root.media-name != "" ? root.media-name : (root.is-video ? "Видео" : "Фото");
+                            color: #FFFFFF;
+                            font-size: 14.5px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.counter != ""
+                                ? (root.media-size != "" ? root.counter + " • " + root.media-size : root.counter)
+                                : root.media-size;
+                            color: #FFFFFFAA;
+                            font-size: 11.5px;
+                        }
+                    }
+
+                    if root.is-video : Rectangle {
+                        height: 36px;
+                        y: 12px;
+                        border-radius: 10px;
+                        background: ext-ta.has-hover ? #FFFFFF28 : #FFFFFF18;
+                        width: ext-lay.preferred-width;
+
+                        ext-lay := HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 6px;
+                            VectorIcon { path: Icons.open-in-new; icon-color: #FFFFFF; icon-size: 16px; y: 10px; }
+                            Text { text: "В плеере"; color: #FFFFFF; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        ext-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-external(); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 36px;
+                        y: 12px;
+                        border-radius: 10px;
+                        background: dl-ta.has-hover ? Theme.accent : #FFFFFF20;
+                        width: dl-lay.preferred-width;
+
+                        dl-lay := HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 6px;
+                            VectorIcon { path: Icons.download; icon-color: #FFFFFF; icon-size: 17px; y: 9.5px; }
+                            Text { text: "Скачать"; color: #FFFFFF; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        dl-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.save-clicked(); }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        y: 12px;
+                        border-radius: 18px;
+                        background: close-ta.has-hover ? #FFFFFF2E : #FFFFFF18;
+
+                        VectorIcon { path: Icons.close; icon-color: #FFFFFF; icon-size: 18px; x: 9px; y: 9px; }
+                        close-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.close(); }
+                        }
+                    }
+                }
+            }
+
+            // Main media viewport
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+
+                if root.has-image : Image {
+                    width: parent.width - 48px;
+                    height: parent.height - 24px;
+                    x: 24px;
+                    y: 12px;
+                    source: root.media-image;
+                    image-fit: contain;
+                }
+
+                if !root.has-image : VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+
+                    Rectangle {
+                        width: 72px;
+                        height: 72px;
+                        x: (parent.width - self.width) / 2;
+                        border-radius: 20px;
+                        background: #FFFFFF14;
+                        VectorIcon {
+                            path: root.is-video ? Icons.movie : Icons.file;
+                            icon-color: #FFFFFFCC;
+                            icon-size: 36px;
+                            x: 18px;
+                            y: 18px;
+                        }
+                    }
+                    Text {
+                        text: root.is-video && !root.has-ffmpeg
+                            ? "Установите ffmpeg для встроенного просмотра или откройте во внешнем плеере"
+                            : (root.media-name != "" ? root.media-name : "Загрузка…");
+                        color: #FFFFFFCC;
+                        font-size: 13.5px;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                // Center Play button overlay for video when paused
+                if root.is-video && root.has-ffmpeg && !root.is-playing : Rectangle {
+                    width: 68px;
+                    height: 68px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 34px;
+                    background: center-play-ta.has-hover ? #000000CC : #00000099;
+                    border-width: 1.5px;
+                    border-color: #FFFFFF44;
+
+                    VectorIcon { path: Icons.play; icon-color: #FFFFFF; icon-size: 36px; x: 18px; y: 16px; }
+                    center-play-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-play(); }
+                    }
+                }
+
+                // Gallery Prev / Next buttons
+                if root.can-prev : Rectangle {
+                    x: 16px;
+                    y: (parent.height - self.height) / 2;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: prev-ta.has-hover ? #000000CC : #00000077;
+
+                    VectorIcon { path: Icons.chevron-left; icon-color: #FFFFFF; icon-size: 26px; x: 9px; y: 9px; }
+                    prev-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.prev(); }
+                    }
+                }
+
+                if root.can-next : Rectangle {
+                    x: parent.width - 60px;
+                    y: (parent.height - self.height) / 2;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: next-ta.has-hover ? #000000CC : #00000077;
+
+                    VectorIcon { path: Icons.chevron-right; icon-color: #FFFFFF; icon-size: 26px; x: 9px; y: 9px; }
+                    next-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.next(); }
+                    }
+                }
+            }
+
+            // Bottom video control bar with scrub timeline
+            if root.is-video && root.has-ffmpeg : Rectangle {
+                height: 76px;
+                background: #000000B0;
+
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 8px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+
+                    // Scrub timeline bar
+                    scrub-bar := TouchArea {
+                        height: 18px;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.seek(max(0.0, min(1.0, self.mouse-x / max(1px, self.width))));
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.seek(max(0.0, min(1.0, self.mouse-x / max(1px, self.width))));
+                            }
+                        }
+
+                        Rectangle {
+                            y: 7px;
+                            height: 4px;
+                            width: parent.width;
+                            border-radius: 2px;
+                            background: #FFFFFF38;
+                        }
+                        Rectangle {
+                            y: 7px;
+                            height: 4px;
+                            width: parent.width * max(0.0, min(1.0, root.progress));
+                            border-radius: 2px;
+                            background: Theme.accent;
+                        }
+                        Rectangle {
+                            y: 2px;
+                            x: max(0px, min(parent.width - 14px, parent.width * max(0.0, min(1.0, root.progress)) - 7px));
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 7px;
+                            background: Theme.accent;
+                            border-width: 2px;
+                            border-color: #FFFFFF;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 34px; height: 34px; border-radius: 17px;
+                            background: pp-ta.has-hover ? #FFFFFF28 : transparent;
+                            VectorIcon {
+                                path: root.is-playing ? Icons.pause : Icons.play;
+                                icon-color: #FFFFFF;
+                                icon-size: 22px;
+                                x: 6px; y: 6px;
+                            }
+                            pp-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-play(); } }
+                        }
+
+                        Rectangle {
+                            width: 32px; height: 34px; border-radius: 16px;
+                            background: r5-ta.has-hover ? #FFFFFF28 : transparent;
+                            VectorIcon { path: Icons.replay-5; icon-color: #FFFFFF; icon-size: 20px; x: 6px; y: 7px; }
+                            r5-ta := TouchArea { mouse-cursor: pointer; clicked => { root.seek-delta(-5.0); } }
+                        }
+
+                        Rectangle {
+                            width: 32px; height: 34px; border-radius: 16px;
+                            background: f5-ta.has-hover ? #FFFFFF28 : transparent;
+                            VectorIcon { path: Icons.forward-5; icon-color: #FFFFFF; icon-size: 20px; x: 6px; y: 7px; }
+                            f5-ta := TouchArea { mouse-cursor: pointer; clicked => { root.seek-delta(5.0); } }
+                        }
+
+                        Text {
+                            text: root.pos-label + " / " + root.dur-label;
+                            color: #FFFFFFE0;
+                            font-size: 12.5px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle { horizontal-stretch: 1; background: transparent; }
+
+                        Rectangle {
+                            width: 34px; height: 34px; border-radius: 17px;
+                            background: mute-ta.has-hover ? #FFFFFF28 : transparent;
+                            VectorIcon {
+                                path: root.muted ? Icons.volume-off : Icons.volume-up;
+                                icon-color: #FFFFFF;
+                                icon-size: 20px;
+                                x: 7px; y: 7px;
+                            }
+                            mute-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-mute(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,72 @@
+// Shared view-model structs passed from Rust backend to Slint UI
+
+export struct ChatItem {
+    id: string,
+    title: string,
+    initials: string,
+    avatar-idx: int,
+    // 0 = Direct, 1 = Group, 2 = Broadcast
+    kind: int,
+    preview: string,
+    time: string,
+    unread: int,
+    member-count: int,
+    nearby-count: int,
+    auto-delete-short: string,
+    can-delete: bool,
+    verified: bool,
+    key-warning: bool,
+}
+
+export struct MessageItem {
+    id: string,
+    sender-id: string,
+    sender-name: string,
+    sender-color-idx: int,
+    // 0 = Text, 1 = Image, 2 = Voice, 3 = File, 4 = System, 5 = Broadcast
+    kind: int,
+    text: string,
+    time: string,
+    // 0 = Queued, 1 = Sent, 2 = Delivered, 3 = Failed, 4 = Received
+    status: int,
+    is-outgoing: bool,
+    reply-to-id: string,
+    reply-sender: string,
+    reply-preview: string,
+    media-name: string,
+    media-size: string,
+    media-path: string,
+    media-progress: float,
+    media-progress-label: string,
+    media-complete: bool,
+    // 0 = File, 1 = Image, 2 = Video
+    media-kind: int,
+    has-media-preview: bool,
+    media-preview: image,
+    media-preview-width: int,
+    media-preview-height: int,
+    ttl-label: string,
+}
+
+export struct PeerItem {
+    id: string,
+    name: string,
+    endpoint: string,
+    transport: string,
+    active: bool,
+}
+
+export struct DiagnosticsData {
+    mesh-active: bool,
+    node-count: int,
+    ble-active: bool,
+    ble-peers: int,
+    lan-peers: int,
+    lan-listening: bool,
+    lan-port: int,
+    relay-pool-label: string,
+    outbox-label: string,
+    active-sessions: int,
+    pow-label: string,
+    keyring-backend: string,
+}

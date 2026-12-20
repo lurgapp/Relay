@@ -1,0 +1,80 @@
+// Exact design tokens ported from relay-android/.../ui/theme/Theme.kt
+// and relay-android/.../ui/components/Avatar.kt & MessageBubble.kt
+
+export global Theme {
+    // 0 = Light, 1 = Dark, 2 = AMOLED Dark
+    in-out property <int> mode: 2;
+
+    out property <bool> is-dark: mode != 0;
+    out property <bool> is-amoled: mode == 2;
+
+    // Backgrounds & surfaces
+    out property <color> background: mode == 0 ? #FFFFFF : (mode == 2 ? #000000 : #0F1013);
+    out property <color> grouped:    mode == 0 ? #F2F2F7 : (mode == 2 ? #000000 : #0B0C0E);
+    out property <color> chat-bg:    mode == 0 ? #EEF1F5 : (mode == 2 ? #000000 : #0C0D10);
+    out property <color> surface:    mode == 0 ? #FFFFFF : (mode == 2 ? #0D0F12 : #16181D);
+    out property <color> surface-alt: mode == 0 ? #F4F4F5 : (mode == 2 ? #171A20 : #1F2228);
+    out property <color> card:       mode == 0 ? #FFFFFF : #16181D;
+    out property <color> card-line:  mode == 0 ? #E4E4E7 : #262930;
+
+    // Typography & lines
+    out property <color> text:       mode == 0 ? #0F0F0F : #F2F4F7;
+    out property <color> muted:      mode == 0 ? #707579 : #8A93A0;
+    out property <color> line:       mode == 0 ? #E4E4E7 : #262930;
+
+    // Brand & semantic colors
+    out property <color> accent:     mode == 0 ? #2481CC : #3390EC;
+    out property <color> accent-soft: mode == 0 ? #2481CC1F : #3390EC29;
+    out property <color> outgoing-bubble: mode == 0 ? #EEFFDE : (mode == 2 ? #24445F : #2B5278);
+    out property <color> incoming-bubble: mode == 0 ? #FFFFFF : (mode == 2 ? #15171C : #191C22);
+    out property <color> outgoing-sub:    mode == 0 ? #4FAE4E : #7AB8F5;
+    out property <color> danger:     #E53935;
+    out property <color> danger-soft: #E5393524;
+    out property <color> online:     #34C759;
+
+    // Subtle chat backdrop dot/wave tint (for AMOLED mode)
+    out property <color> backdrop-line: #FFFFFF0A;
+    out property <color> backdrop-wave: #3390EC0D;
+
+    // Hover states
+    out property <color> row-hover: mode == 0 ? #F2F2F7 : #FFFFFF0B;
+    out property <color> row-selected: mode == 0 ? #2481CC16 : #3390EC20;
+
+    // Radii matching Android Compose shapes
+    out property <length> radius-card: 16px;
+    out property <length> radius-nearby: 18px;
+    out property <length> radius-bubble: 16px;
+    out property <length> radius-bubble-tail: 4px;
+    out property <length> radius-input: 14px;
+    out property <length> radius-settings: 14px;
+    out property <length> radius-modal: 20px;
+
+    // Avatar gradient helper (6 exact pairs from Avatar.kt)
+    public pure function avatar-top(idx: int) -> color {
+        if (idx == 0) { return #2AAE9B; }
+        if (idx == 1) { return #7A6BFF; }
+        if (idx == 2) { return #FF9A5A; }
+        if (idx == 3) { return #58A6FF; }
+        if (idx == 4) { return #E874C8; }
+        return #C9D75B;
+    }
+
+    public pure function avatar-bottom(idx: int) -> color {
+        if (idx == 0) { return #0E5F58; }
+        if (idx == 1) { return #3B2D9C; }
+        if (idx == 2) { return #B44E28; }
+        if (idx == 3) { return #1D4E96; }
+        if (idx == 4) { return #8B286E; }
+        return #6D7B16;
+    }
+
+    // Sender palette (6 exact colors from MessageBubble.kt)
+    public pure function sender-color(idx: int) -> color {
+        if (idx == 0) { return #2AAE9B; }
+        if (idx == 1) { return #7A6BFF; }
+        if (idx == 2) { return #E07B39; }
+        if (idx == 3) { return #3E8EE0; }
+        if (idx == 4) { return #D65CB2; }
+        return #6B9E2E;
+    }
+}

@@ -1,0 +1,115 @@
+[package]
+name = "relay-desktop-windows"
+version = "1.9.5"
+edition = "2021"
+rust-version = "1.80"
+description = "Native Windows 10/11 desktop client for Relay mesh messenger"
+license = "MIT"
+authors = ["Relay contributors"]
+
+[workspace]
+
+[[bin]]
+name = "relay"
+path = "src/main.rs"
+
+[dependencies]
+relay-core = { path = "../../relay-core" }
+
+# Declarative UI — matches verified desktop/linux setup with HiDPI scaling on Windows 10/11
+slint = { version = "=1.9.2", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+] }
+
+# Async runtime
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# Networking (SO_REUSEADDR & multi-interface IPv4 subnet broadcast)
+socket2 = "0.5"
+if-addrs = "0.13"
+
+# Native desktop integrations
+arboard = { version = "3", default-features = false }
+open = "5"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["tokio"] }
+# Windows Credential Manager
+keyring = { version = "3", features = ["windows-native"] }
+# Native Shell_NotifyIconW system tray icon & Win32 menu
+tray-icon = "0.19"
+# Native Windows 10/11 Toast notifications
+winrt-notification = "0.5"
+
+[target.'cfg(unix)'.dependencies]
+# Only used so `cargo check` / `cargo test` can validate shared code on Linux/macOS hosts
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+
+# Crypto fallback & serialization
+[dependencies.chacha20poly1305]
+version = "0.10"
+
+[dependencies.sha2]
+version = "0.10"
+
+[dependencies.rand]
+version = "0.8"
+
+[dependencies.hex]
+version = "0.4"
+
+[dependencies.zeroize]
+version = "1.8"
+features = ["derive"]
+
+[dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[dependencies.serde_json]
+version = "1"
+
+# QR generation & media preview
+[dependencies.qrcode]
+version = "0.14"
+default-features = false
+
+[dependencies.image]
+version = "0.25"
+default-features = false
+features = ["png", "jpeg", "webp", "ico"]
+
+# Utilities
+[dependencies.chrono]
+version = "0.4"
+default-features = false
+features = ["clock", "std"]
+
+[dependencies.dirs]
+version = "5"
+
+[dependencies.thiserror]
+version = "2"
+
+[dependencies.log]
+version = "0.4"
+
+[dependencies.env_logger]
+version = "0.11"
+
+[build-dependencies]
+slint-build = "=1.9.2"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3

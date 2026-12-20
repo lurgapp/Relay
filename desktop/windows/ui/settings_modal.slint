@@ -1,0 +1,291 @@
+import { Theme } from "theme.slint";
+import { Icons, VectorIcon } from "icons.slint";
+import { MeshAvatar, TgSwitch, ActionButton } from "components.slint";
+
+component SettingGroupCard inherits Rectangle {
+    border-radius: Theme.radius-settings;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.card-line;
+    VerticalLayout { @children }
+}
+
+component SettingRowItem inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <color> title-color: Theme.text;
+    in property <bool> clickable: false;
+    callback clicked();
+
+    min-height: 48px;
+    background: clickable && ta.has-hover ? Theme.surface-alt : transparent;
+
+    ta := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => { if (root.clickable) { root.clicked(); } }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: root.title-color; font-size: 13.5px; font-weight: 500; overflow: elide; }
+            if root.subtitle != "" : Text { text: root.subtitle; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
+        }
+
+        @children
+    }
+}
+
+export component SettingsModal inherits Rectangle {
+    in property <string> nickname: "";
+    in-out property <string> nickname-draft: "";
+    in property <string> initials: "R";
+    in property <int> avatar-idx: 0;
+    in property <string> fingerprint-short: "ed25519: …";
+    in property <string> keyring-backend: "";
+    in property <string> relay-pool-bytes: "0 Б";
+    in-out property <bool> relay-enabled: true;
+    in-out property <bool> broadcast-visible: true;
+    in-out property <bool> ack-enabled: true;
+    in-out property <bool> close-to-tray: true;
+    in-out property <int> theme-mode: 2;
+
+    in property <string> app-version: "1.9.0";
+    in property <string> update-status: "Установленная версия";
+    in property <bool> update-checking: false;
+    in property <bool> update-available: false;
+
+    callback close();
+    callback save-nickname(string);
+    callback copy-fingerprint();
+    callback rotate-keys();
+    callback toggle-relay(bool);
+    callback toggle-broadcast(bool);
+    callback toggle-ack(bool);
+    callback toggle-tray(bool);
+    callback set-theme(int);
+    callback check-updates();
+    callback open-update();
+    callback clear-relay-pool();
+    callback request-wipe();
+
+    background: #00000088;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        // Snap dimensions/position to whole pixels so text stays razor-sharp
+        width: round(min(540px, parent.width - 36px) / 2px) * 2px;
+        height: round(min(680px, parent.height - 40px) / 2px) * 2px;
+        x: round((parent.width - self.width) / 2px) * 1px;
+        y: round((parent.height - self.height) / 2px) * 1px;
+        border-radius: Theme.radius-modal;
+        background: Theme.grouped;
+        border-width: 1px;
+        border-color: Theme.card-line;
+
+        TouchArea {}
+
+        VerticalLayout {
+            // Header
+            Rectangle {
+                height: 52px;
+                vertical-stretch: 0;
+                background: Theme.surface;
+                border-top-left-radius: Theme.radius-modal;
+                border-top-right-radius: Theme.radius-modal;
+                Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
+                HorizontalLayout {
+                    padding-left: 18px; padding-right: 12px;
+                    Text { text: "Настройки"; color: Theme.text; font-size: 17px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                    TouchArea {
+                        width: 32px; height: 32px; y: 10px;
+                        horizontal-stretch: 0;
+                        mouse-cursor: pointer;
+                        clicked => { root.close(); }
+                        VectorIcon { path: Icons.close; icon-color: Theme.muted; icon-size: 19px; x: 6px; y: 6px; }
+                    }
+                }
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                viewport-height: content.preferred-height;
+
+                content := VerticalLayout {
+                    width: parent.width;
+                    padding: 16px;
+                    spacing: 10px;
+
+                    // Profile Hero matching SettingsScreen.kt
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        MeshAvatar {
+                            initials: root.initials;
+                            color-idx: root.avatar-idx;
+                            avatar-size: 64px;
+                            x: (parent.width - self.width) / 2;
+                        }
+                        Text { text: root.nickname; color: Theme.text; font-size: 17px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: root.fingerprint-short; color: Theme.muted; font-size: 11.5px; horizontal-alignment: center; }
+                    }
+
+                    Text { text: "ПРОФИЛЬ БЕЗ АККАУНТА"; color: Theme.muted; font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; }
+                    SettingGroupCard {
+                        SettingRowItem {
+                            title: "Имя в эфире";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                horizontal-stretch: 0;
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 8px;
+                                    background: Theme.surface-alt;
+                                    border-width: 1px;
+                                    border-color: nick-edit.has-focus ? Theme.accent : Theme.line;
+                                    y: (parent.height - self.height) / 2;
+                                    nick-edit := TextInput {
+                                        text <=> root.nickname-draft;
+                                        color: Theme.accent;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        horizontal-alignment: left;
+                                        vertical-alignment: top;
+                                        x: 8px; y: 7px; width: parent.width - 16px; height: parent.height - 14px;
+                                        accepted => { root.save-nickname(self.text); }
+                                    }
+                                }
+                                ActionButton {
+                                    label: "ОК";
+                                    enabled: root.nickname-draft != "" && root.nickname-draft != root.nickname;
+                                    primary: root.nickname-draft != "" && root.nickname-draft != root.nickname;
+                                    height: 32px;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.save-nickname(root.nickname-draft); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        SettingRowItem {
+                            title: "Отпечаток ключа";
+                            subtitle: "Нажмите, чтобы скопировать публичный ID";
+                            clickable: true;
+                            clicked => { root.copy-fingerprint(); }
+                            Text { text: root.fingerprint-short; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                        }
+                    }
+
+                    Text { text: "КРИПТОГРАФИЯ"; color: Theme.muted; font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; }
+                    SettingGroupCard {
+                        SettingRowItem {
+                            title: "Быстрая смена ключей";
+                            subtitle: "Ротация Ed25519 / X25519 с Cross-Signing";
+                            title-color: Theme.accent;
+                            clickable: true;
+                            clicked => { root.rotate-keys(); }
+                            VectorIcon { path: Icons.refresh; icon-color: Theme.accent; icon-size: 18px; y: (parent.height - self.height) / 2; }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        SettingRowItem {
+                            title: "Защита хранилища";
+                            subtitle: root.keyring-backend;
+                            Text { text: "SQLCipher"; color: Theme.online; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                        }
+                    }
+
+                    Text { text: "ПРИВАТНОСТЬ И СЕТЬ"; color: Theme.muted; font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; }
+                    SettingGroupCard {
+                        SettingRowItem {
+                            title: "Ретрансляция пакетов";
+                            subtitle: "Помогать передавать зашифрованный трафик";
+                            TgSwitch { checked: root.relay-enabled; toggled(v) => { root.toggle-relay(v); } y: (parent.height - self.height) / 2; }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        SettingRowItem {
+                            title: "Видимость в эфире «Рядом»";
+                            subtitle: "Показывать имя в открытом канале";
+                            TgSwitch { checked: root.broadcast-visible; toggled(v) => { root.toggle-broadcast(v); } y: (parent.height - self.height) / 2; }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        SettingRowItem {
+                            title: "Квитанции доставки (ACK)";
+                            subtitle: "Отправлять подтверждение ✓✓ собеседнику";
+                            TgSwitch { checked: root.ack-enabled; toggled(v) => { root.toggle-ack(v); } y: (parent.height - self.height) / 2; }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        SettingRowItem {
+                            title: "Сворачивать в трей при закрытии";
+                            subtitle: "Продолжать работу P2P-ноды в фоне";
+                            TgSwitch { checked: root.close-to-tray; toggled(v) => { root.toggle-tray(v); } y: (parent.height - self.height) / 2; }
+                        }
+                    }
+
+                    Text { text: "ОФОРМЛЕНИЕ"; color: Theme.muted; font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; }
+                    SettingGroupCard {
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+                            ActionButton { label: "Светлая"; primary: root.theme-mode == 0; horizontal-stretch: 1; clicked => { root.set-theme(0); } }
+                            ActionButton { label: "Тёмная"; primary: root.theme-mode == 1; horizontal-stretch: 1; clicked => { root.set-theme(1); } }
+                            ActionButton { label: "AMOLED"; primary: root.theme-mode == 2; horizontal-stretch: 1; clicked => { root.set-theme(2); } }
+                        }
+                    }
+
+                    Text { text: "ОБНОВЛЕНИЯ"; color: Theme.muted; font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; }
+                    SettingGroupCard {
+                        SettingRowItem {
+                            title: "Relay " + root.app-version;
+                            subtitle: root.update-status;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                horizontal-stretch: 0;
+                                if root.update-available : ActionButton {
+                                    label: "Скачать";
+                                    primary: true;
+                                    height: 32px;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.open-update(); }
+                                }
+                                ActionButton {
+                                    label: root.update-checking ? "Проверка…" : "Проверить";
+                                    primary: !root.update-available;
+                                    enabled: !root.update-checking;
+                                    height: 32px;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.check-updates(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Text { text: "ХРАНИЛИЩЕ И ЭКСТРЕННЫЙ СБРОС"; color: Theme.muted; font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; }
+                    SettingGroupCard {
+                        SettingRowItem {
+                            title: "Транзитный буфер mesh";
+                            subtitle: root.relay-pool-bytes + " • Нажмите, чтобы очистить";
+                            clickable: true;
+                            clicked => { root.clear-relay-pool(); }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        SettingRowItem {
+                            title: "Удалить ключи и все чаты";
+                            title-color: Theme.danger;
+                            clickable: true;
+                            clicked => { root.request-wipe(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
