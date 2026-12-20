@@ -167,10 +167,22 @@ pub async fn send_file_path(
     .await;
     match res {
         Ok(Ok(_)) => {
+            state.transport.wake_outbound();
             state.show_toast(weak.clone(), "Файл поставлен в очередь отправки");
             state.refresh_all(weak).await;
         }
-        Ok(Err(err)) => state.show_toast(weak, &format!("Ошибка файла: {err}")),
+        Ok(Err(RelayError::SessionMissing { peer_id })) => {
+            log::info!("Media send waiting for Noise_XX session with {peer_id}");
+            state.transport.wake_outbound();
+            state.show_toast(
+                weak,
+                "Устанавливаем E2EE-сессию (Noise XX)… Повторите отправку через пару секунд",
+            );
+        }
+        Ok(Err(err)) => {
+            log::warn!("send_media_message_chunked error: {err}");
+            state.show_toast(weak, &format!("Ошибка файла: {err}"));
+        }
         Err(_) => state.show_toast(weak, "Сбой при чтении файла"),
     }
 }

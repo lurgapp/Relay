@@ -5,9 +5,9 @@ use relay_core::MediaType;
 /// Maximum media attachment size enforced by `relay-core` (64 MiB).
 pub const MAX_MEDIA_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Desktop LAN chunk size matches Android Wi-Fi Direct bulk plane (32 KiB).
-/// Files are hashed and chunked directly from disk in streaming fashion.
-pub const DESKTOP_CHUNK_SIZE: u32 = 32_768;
+/// Match Android's 4 KiB chunk size so media transfers cleanly over both BLE
+/// (180 B frames) and LAN without losing huge chunks on a transient radio drop.
+pub const DESKTOP_CHUNK_SIZE: u32 = 4_096;
 
 pub async fn pick_file_dialog() -> Option<PathBuf> {
     let file = rfd::AsyncFileDialog::new()

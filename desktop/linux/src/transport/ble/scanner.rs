@@ -283,6 +283,9 @@ async fn connect_gatt_client(
                 log::warn!("BLE WriteValue failed, dropping link: {err}");
                 break;
             }
+            // Pace GATT write-without-response to ~62 f/s so BlueZ stays smooth
+            // and Android's link rate limiter never drops media fragments.
+            tokio::time::sleep(Duration::from_millis(16)).await;
         }
     });
 
