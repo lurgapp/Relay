@@ -3,9 +3,9 @@ use std::process::Command;
 use serde::Deserialize;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const UPDATE_MANIFEST_URL: &str = "https://relay.lurg.pro/update.json";
+const UPDATE_MANIFEST_URL: &str = "https://relay.lurg.pro/desktop-update.json";
 const GITHUB_RELEASES_URL: &str = "https://api.github.com/repos/lurgapp/Relay/releases/latest";
-const DEFAULT_RELEASE_PAGE: &str = "https://github.com/lurgapp/Relay/releases/latest";
+const DEFAULT_RELEASE_PAGE: &str = "https://github.com/lurgapp/Relay/releases";
 
 #[derive(Debug, Clone)]
 pub enum UpdateCheckOutcome {
@@ -54,7 +54,11 @@ fn check_blocking() -> UpdateCheckOutcome {
 
     if let Some(body) = fetch_json(GITHUB_RELEASES_URL) {
         if let Ok(r) = serde_json::from_str::<GithubRelease>(&body) {
-            let ver = r.tag_name.trim_start_matches('v').to_string();
+            let ver = r
+                .tag_name
+                .trim_start_matches("desktop-linux-v")
+                .trim_start_matches('v')
+                .to_string();
             let first_line = r
                 .body
                 .unwrap_or_default()

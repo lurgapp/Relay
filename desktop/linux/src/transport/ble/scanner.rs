@@ -172,14 +172,34 @@ async fn connect_gatt_client(
     };
 
     log::info!("BLE GATT client connecting to {dev_path} (route={})", &route_hex[..8]);
-    if let Err(err) = dev_proxy.call::<_, _, ()>("Connect", &()).await {
-        log::debug!("BLE Connect({dev_path}) failed: {err}");
-        return;
+    let adapter = Proxy::new(&conn, "org.bluez", ADAPTER_PATH, "org.bluez.Adapter1").await.ok();
+    // Pause LE discovery during GATT connect to avoid `le-connection-abort-by-local`.
+    if let Some(ref a) = adapter {
+        let _ = a.call::<_, _, ()>("StopDiscovery", &()).await;
+    }
+    let connect_res = tokio::time::timeout(
+        Duration::from_secs(10),
+        dev_proxy.call::<_, _, ()>("Connect", &()),
+    )
+    .await;
+    if let Some(ref a) = adapter {
+        let _ = a.call::<_, _, ()>("StartDiscovery", &()).await;
+    }
+    match connect_res {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            log::warn!("BLE Connect({dev_path}) failed: {err}");
+            return;
+        }
+        Err(_) => {
+            log::warn!("BLE Connect({dev_path}) timed out after 10s");
+            return;
+        }
     }
 
     // Wait briefly for GATT services to resolve
     let Some(char_path) = find_frame_char(&conn, &dev_path).await else {
-        log::debug!("BLE FRAME_CHAR_UUID not found on {dev_path}");
+        log::warn!("BLE FRAME_CHAR_UUID not found on {dev_path}");
         return;
     };
 
@@ -223,45 +243,92 @@ async fn connect_gatt_client(
     log::info!("BLE GATT link READY with {peer_key}");
 
     let write_proxy = char_proxy.clone();
-    let writer = tokio::spawn(async move {
+    let dev_props_proxy = Proxy::new(
+        &conn,
+        "org.bluez",
+        dev_path.as_str(),
+        "org.freedesktop.DBus.Properties",
+    )
+    .await
+    .ok();
+    let mut writer = tokio::spawn(async move {
         while let Some(frame) = out_rx.recv().await {
             let mut opts: HashMap<&str, OwnedValue> = HashMap::new();
             if let Ok(v) = OwnedValue::try_from(zbus::zvariant::Value::from("command")) {
                 opts.insert("type", v);
             }
-            if write_proxy.call::<_, _, ()>("WriteValue", &(frame, opts)).await.is_err() {
+            if let Err(err) = write_proxy.call::<_, _, ()>("WriteValue", &(frame, opts)).await {
+                log::warn!("BLE WriteValue failed, dropping link: {err}");
                 break;
             }
         }
     });
 
-    if let Ok(mut stream) = props_proxy.receive_signal("PropertiesChanged").await {
-        while let Some(msg) = stream.next().await {
-            let Ok((_, changed, _)) =
-                msg.body()
-                    .deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
-            else {
-                continue;
-            };
-            let Some(val) = changed.get("Value") else {
-                continue;
-            };
-            let Ok(cloned) = val.try_clone() else {
-                continue;
-            };
-            let Ok(bytes) = Vec::<u8>::try_from(cloned) else {
-                continue;
-            };
-            if bytes.is_empty() {
-                continue;
-            }
-            let eng = Arc::clone(&transport.engine);
-            let pk = peer_key.clone();
-            if let Ok(Ok(events)) =
-                tokio::task::spawn_blocking(move || eng.on_bytes_received(pk, bytes)).await
-            {
-                let _ = transport.events_tx.send(events);
-                transport.wake_outbound();
+    let mut char_stream = props_proxy.receive_signal("PropertiesChanged").await.ok();
+    let mut dev_stream = match dev_props_proxy.as_ref() {
+        Some(p) => p.receive_signal("PropertiesChanged").await.ok(),
+        None => None,
+    };
+
+    if char_stream.is_some() {
+        loop {
+            tokio::select! {
+                _ = &mut writer => {
+                    log::info!("BLE GATT writer ended for {peer_key}");
+                    break;
+                }
+                maybe_msg = async {
+                    match dev_stream.as_mut() {
+                        Some(s) => s.next().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let Some(msg) = maybe_msg else { break; };
+                    if let Ok((iface, changed, _)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() {
+                        if iface == "org.bluez.Device1" {
+                            if let Some(conn_val) = changed.get("Connected") {
+                                if let Ok(false) = conn_val.downcast_ref::<bool>() {
+                                    log::info!("BLE device disconnected: {peer_key}");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                maybe_msg = async {
+                    match char_stream.as_mut() {
+                        Some(s) => s.next().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let Some(msg) = maybe_msg else { break; };
+                    let Ok((_, changed, _)) =
+                        msg.body()
+                            .deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+                    else {
+                        continue;
+                    };
+                    let Some(val) = changed.get("Value") else {
+                        continue;
+                    };
+                    let Ok(cloned) = val.try_clone() else {
+                        continue;
+                    };
+                    let Ok(bytes) = Vec::<u8>::try_from(cloned) else {
+                        continue;
+                    };
+                    if bytes.is_empty() {
+                        continue;
+                    }
+                    let eng = Arc::clone(&transport.engine);
+                    let pk = peer_key.clone();
+                    if let Ok(Ok(events)) =
+                        tokio::task::spawn_blocking(move || eng.on_bytes_received(pk, bytes)).await
+                    {
+                        let _ = transport.events_tx.send(events);
+                        transport.wake_outbound();
+                    }
+                }
             }
         }
     }

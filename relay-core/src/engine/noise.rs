@@ -294,12 +294,23 @@ impl RelayEngine {
             .remove(peer_id)
             .ok_or_else(|| RelayError::protocol("unexpected Noise handshake 2"))?;
         let HandshakeStateHolder::Initiator(mut handshake) = entry.state else {
+            pending.insert(peer_id.to_string(), entry);
             return Err(RelayError::protocol("Noise role mismatch at step 2"));
         };
         let mut payload = vec![0u8; 8192];
-        let payload_len = handshake
-            .read_message(data, &mut payload)
-            .map_err(|_| RelayError::crypto("Noise handshake 2 authentication failed"))?;
+        let payload_len = match handshake.read_message(data, &mut payload) {
+            Ok(len) => len,
+            Err(_) => {
+                // Keep active initiator state so stale/replayed step-2 frames cannot abort it.
+                pending.insert(
+                    peer_id.to_string(),
+                    PendingHandshake {
+                        state: HandshakeStateHolder::Initiator(handshake),
+                    },
+                );
+                return Err(RelayError::crypto("Noise handshake 2 authentication failed"));
+            }
+        };
         let peer_caps = if payload_len == 0 {
             LEGACY_V1_CAPABILITIES
         } else {
@@ -356,12 +367,22 @@ impl RelayEngine {
             .remove(&peer_id)
             .ok_or_else(|| RelayError::protocol("unexpected Noise handshake 3"))?;
         let HandshakeStateHolder::Responder(mut handshake) = entry.state else {
+            pending.insert(peer_id.clone(), entry);
             return Err(RelayError::protocol("Noise role mismatch at step 3"));
         };
         let mut payload = vec![0u8; 8192];
-        let payload_len = handshake
-            .read_message(data, &mut payload)
-            .map_err(|_| RelayError::crypto("Noise handshake 3 authentication failed"))?;
+        let payload_len = match handshake.read_message(data, &mut payload) {
+            Ok(len) => len,
+            Err(_) => {
+                pending.insert(
+                    peer_id,
+                    PendingHandshake {
+                        state: HandshakeStateHolder::Responder(handshake),
+                    },
+                );
+                return Err(RelayError::crypto("Noise handshake 3 authentication failed"));
+            }
+        };
         let peer_caps = if payload_len == 0 {
             LEGACY_V1_CAPABILITIES
         } else {

@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#000000">
-  <meta name="description" content="Relay — офлайн mesh-мессенджер для Android. Сообщения, голосовые и фото напрямую по Bluetooth LE. Без серверов, SIM-карт и регистрации.">
+  <meta name="description" content="Relay — офлайн mesh-мессенджер для Android и Linux. Сообщения, голосовые и файлы напрямую по Bluetooth LE и LAN. Без серверов, SIM-карт и регистрации.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Relay — связь без сети">
-  <meta property="og:description" content="Сообщения, голосовые и фото напрямую по Bluetooth LE. Без серверов, SIM-карт и регистрации.">
+  <meta property="og:description" content="Сообщения, голосовые и файлы напрямую по Bluetooth LE и локальной сети на Android и Linux. Без серверов и регистрации.">
   <meta property="og:url" content="https://relay.lurg.pro/">
   <meta property="og:image" content="https://relay.lurg.pro/assets/chat.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -43,24 +43,46 @@
       <div class="wrap hero-grid">
         <div class="hero-copy hero-enter">
           <h1 class="hero-title">Связь<br>без сети.</h1>
-          <p class="hero-lead">Сообщения, голосовые и фото напрямую по Bluetooth LE. Без серверов, SIM-карт и регистрации.</p>
+          <p class="hero-lead">Сообщения, голосовые и файлы напрямую по Bluetooth LE и локальной сети. Для Android и Linux — без серверов, SIM-карт и регистрации.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" id="download-hero" href="/download/relay-latest.apk">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
                 <path d="M12 3.5v11.5m0 0 4.2-4.2M12 15l-4.2-4.2M5 19.5h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              Скачать APK
+              Android APK
+            </a>
+            <a class="btn btn-secondary" id="download-linux" href="/download/relay-desktop-linux-x86_64.tar.gz">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
+                <rect x="3" y="4.5" width="18" height="12" rx="2.2" stroke="currentColor" stroke-width="1.8"/>
+                <path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              Linux x86_64
             </a>
             <a class="btn btn-secondary" href="https://github.com/lurgapp/Relay" rel="noopener">GitHub</a>
           </div>
-          <p class="hero-meta" aria-label="Сведения о релизе">
+          <p class="hero-meta" aria-label="Сведения о релизе Android">
+            <span>Android</span>
+            <span class="meta-sep">·</span>
             <span id="version">v1.9.0</span>
             <span class="meta-sep">·</span>
             <span>Android 8.0+</span>
             <span class="meta-sep">·</span>
             <span id="size">~38.7 МБ</span>
             <span class="meta-sep">·</span>
-            <button class="sha-btn" id="sha-copy" type="button" title="Скопировать SHA-256">SHA-256</button>
+            <button class="sha-btn" id="sha-copy" type="button" title="Скопировать SHA-256 APK">SHA-256</button>
+          </p>
+          <p class="hero-meta" style="margin-top: 8px;" aria-label="Сведения о релизе Linux">
+            <span>Linux</span>
+            <span class="meta-sep">·</span>
+            <span id="linux-version">v1.9.1</span>
+            <span class="meta-sep">·</span>
+            <span>Ubuntu 24.04 (Wayland/X11)</span>
+            <span class="meta-sep">·</span>
+            <span id="linux-size">~10.4 МБ</span>
+            <span class="meta-sep">·</span>
+            <button class="sha-btn" id="linux-sha-copy" type="button" title="Скопировать SHA-256 Linux tar.gz">SHA-256</button>
+            <span class="meta-sep">·</span>
+            <a class="sha-btn" href="/download/relay-desktop-linux-SHA256SUMS.sig">sig</a>
           </p>
         </div>
 
@@ -268,7 +290,7 @@
               <h3>Открытый код на Rust</h3>
             </div>
             <div class="feature-body">
-              <p>Криптография, маршрутизация и хранилище вынесены в кроссплатформенное ядро <code>relay-core</code> и подключены к нативному Android-клиенту через UniFFI.</p>
+              <p>Криптография, маршрутизация и хранилище вынесены в кроссплатформенное ядро <code>relay-core</code>: оно напрямую работает в Android-клиенте (UniFFI) и нативном десктоп-клиенте для Linux (Rust + Slint).</p>
               <div class="feature-stat">
                 <div><strong>53 Rust + 12 Android</strong></div>
                 <span>автоматических тестов в CI</span>
@@ -287,8 +309,8 @@
       <div class="wrap notice-grid">
         <p class="notice-label">Важно знать</p>
         <ul class="notice-list">
-          <li><strong>Android 8.0+</strong>Требуется устройство с Bluetooth LE (API 26 и выше).</li>
-          <li><strong>Wi-Fi Direct</strong>Пока работает в пассивном режиме и не запускается из UI.</li>
+          <li><strong>Android 8.0+</strong>Требуется устройство с Bluetooth LE (API 26 и выше); LAN-обнаружение работает в общей Wi-Fi сети.</li>
+          <li><strong>Linux (Ubuntu 24.04 x86_64)</strong>Нативный клиент (Wayland/X11) с BlueZ BLE, LAN TCP/UDP, системным треем и проверкой подписи Ed25519.</li>
           <li><strong>Независимый аудит</strong>Не проводился. Используйте с учётом модели угроз.</li>
         </ul>
       </div>

@@ -88,7 +88,13 @@ pub async fn run_lan_discovery(transport: LanTransport) {
 
         let peer_addr = SocketAddr::new(src.ip(), beacon.tcp_port);
         let peer_key = format!("lan:{}", peer_addr);
-        let already_connected = transport.outgoing.read().await.contains_key(&peer_key);
+        let ip_prefix = format!("lan:{}:", src.ip());
+        let already_connected = transport
+            .outgoing
+            .read()
+            .await
+            .keys()
+            .any(|k| k.starts_with(&ip_prefix));
 
         {
             let mut peers = transport.peers.write().await;

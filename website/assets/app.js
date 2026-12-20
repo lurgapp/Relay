@@ -53,6 +53,46 @@
     }
   });
 
+  const linuxVersionEl = document.getElementById("linux-version");
+  const linuxSizeEl = document.getElementById("linux-size");
+  const linuxShaBtn = document.getElementById("linux-sha-copy");
+  const downloadLinux = document.getElementById("download-linux");
+
+  fetch("/desktop-update.json", { cache: "no-store", headers: { Accept: "application/json" } })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((manifest) => {
+      if (!manifest?.version_name) return;
+      if (linuxVersionEl) linuxVersionEl.textContent = `v${manifest.version_name}`;
+      if (linuxSizeEl && manifest.size_bytes) linuxSizeEl.textContent = formatBytes(manifest.size_bytes);
+      if (downloadLinux && manifest.download_url) downloadLinux.href = manifest.download_url;
+      if (linuxShaBtn && manifest.sha256) {
+        linuxShaBtn.dataset.full = manifest.sha256;
+        linuxShaBtn.title = `Скопировать SHA-256 Linux: ${manifest.sha256}`;
+      }
+    })
+    .catch(() => {});
+
+  linuxShaBtn?.addEventListener("click", async () => {
+    const value = linuxShaBtn.dataset.full;
+    if (!value) {
+      linuxShaBtn.textContent = "SHA-256 в desktop-update.json";
+      setTimeout(() => { linuxShaBtn.textContent = "SHA-256"; }, 1800);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      linuxShaBtn.classList.add("is-copied");
+      linuxShaBtn.textContent = `${value.slice(0, 10)}… скопирован`;
+      setTimeout(() => {
+        linuxShaBtn.classList.remove("is-copied");
+        linuxShaBtn.textContent = "SHA-256";
+      }, 2000);
+    } catch {
+      linuxShaBtn.textContent = `${value.slice(0, 12)}…`;
+      setTimeout(() => { linuxShaBtn.textContent = "SHA-256"; }, 2200);
+    }
+  });
+
   /* 2. Scroll storytelling reveals */
   const reveals = document.querySelectorAll(".reveal");
   if (!reducedMotion && "IntersectionObserver" in window) {

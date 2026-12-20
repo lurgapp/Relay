@@ -4384,7 +4384,7 @@ dependencies = [
 
 [[package]]
 name = "relay-desktop-linux"
-version = "1.9.0"
+version = "1.9.1"
 dependencies = [
  "arboard",
  "chacha20poly1305",
