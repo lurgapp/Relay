@@ -54,7 +54,7 @@ pub async fn handle_send_text(state: &mut AppState, weak: Weak<MainWindow>, text
     let Some(chat_id) = state.selected_chat_id.clone() else {
         return;
     };
-    let trimmed = text.trim().to_string();
+    let trimmed = text.replace("\r\n", "\n").replace('\r', "\n").trim().to_string();
     if trimmed.is_empty() {
         return;
     }

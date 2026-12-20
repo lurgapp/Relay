@@ -160,6 +160,8 @@ pub fn wire_callbacks(
             let _ = tx.send(AppCommand::SetTheme(m));
         });
     }
+    on!(on_check_updates, AppCommand::CheckUpdates);
+    on!(on_open_update, AppCommand::OpenUpdateUrl);
     on!(on_clear_relay_pool, AppCommand::ClearRelayPool);
 
     let weak_close = ui.as_weak();

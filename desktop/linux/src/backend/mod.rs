@@ -53,6 +53,8 @@ pub enum AppCommand {
     ToggleAck(bool),
     ToggleTray(bool),
     SetTheme(i32),
+    CheckUpdates,
+    OpenUpdateUrl,
     ClearRelayPool,
 }
 
@@ -71,6 +73,7 @@ pub struct AppState {
     pub pending_texts: Vec<(String, String, Option<String>)>,
     pub tray_unread: Arc<AtomicUsize>,
     pub tray_peers: Arc<AtomicUsize>,
+    pub update_url: Arc<std::sync::Mutex<String>>,
 }
 
 impl AppState {
@@ -131,8 +134,8 @@ impl AppState {
         let broadcast = chats.iter().find(|c| c.kind == ChatKind::Broadcast);
         let nearby_preview = broadcast
             .and_then(|c| {
-                let s = c.last_message_preview.trim();
-                if s.is_empty() { None } else { Some(s.to_string()) }
+                let s = mapper::flatten_preview(&c.last_message_preview);
+                if s.is_empty() { None } else { Some(s) }
             })
             .unwrap_or_else(|| "Пока тихо. Отправьте первую передачу в эфир.".to_string());
         let nearby_time = broadcast
@@ -238,6 +241,9 @@ impl AppState {
             ui.set_relay_pool_bytes(pool_bytes_label.into());
             ui.set_fingerprint_short(fp_short.into());
             ui.set_my_nickname(my_nick.into());
+            if ui.get_active_modal() != "settings" {
+                ui.set_nickname_draft(ui.get_my_nickname());
+            }
             ui.set_my_initials(my_init.into());
             ui.set_my_avatar_idx(my_idx);
         });
@@ -391,11 +397,20 @@ async fn process_command(state: &mut AppState, weak: Weak<MainWindow>, cmd: AppC
         AppCommand::SaveNickname(name) => {
             let trimmed = name.trim().to_string();
             if !trimmed.is_empty() {
-                handlers::handle_simple_engine_op(
-                    Arc::clone(&state.engine),
-                    move |e| e.update_nickname(trimmed).map(|_| ()),
-                    state, weak, Some("Имя обновлено"),
-                ).await;
+                let draft = trimmed.clone();
+                let eng = Arc::clone(&state.engine);
+                let res = tokio::task::spawn_blocking(move || eng.update_nickname(trimmed)).await;
+                match res {
+                    Ok(Ok(_)) => {
+                        let _ = weak.upgrade_in_event_loop(move |ui| {
+                            ui.set_nickname_draft(draft.into());
+                        });
+                        state.refresh_all(weak.clone()).await;
+                        state.show_toast(weak, "Имя обновлено");
+                    }
+                    Ok(Err(err)) => state.show_toast(weak, &format!("Ошибка: {err}")),
+                    Err(_) => state.show_toast(weak, "Не удалось обновить имя"),
+                }
             }
         }
         AppCommand::CopyFingerprint => {
@@ -420,6 +435,58 @@ async fn process_command(state: &mut AppState, weak: Weak<MainWindow>, cmd: AppC
         AppCommand::ToggleAck(v) => { state.config.ack_enabled = v; state.config.save(); state.engine.set_ack_enabled(v); }
         AppCommand::ToggleTray(v) => { state.config.close_to_tray = v; state.config.save(); }
         AppCommand::SetTheme(m) => { state.config.theme_mode = m; state.config.save(); }
+        AppCommand::CheckUpdates => {
+            let _ = weak.upgrade_in_event_loop(|ui| {
+                ui.set_update_checking(true);
+                ui.set_update_available(false);
+                ui.set_update_status("Проверка обновлений…".into());
+            });
+            let url_slot = Arc::clone(&state.update_url);
+            tokio::spawn(async move {
+                use crate::service::updates::{check_for_updates, UpdateCheckOutcome};
+                let outcome = check_for_updates().await;
+                let (status, available, toast) = match outcome {
+                    UpdateCheckOutcome::UpToDate => (
+                        "У вас установлена последняя версия".to_string(),
+                        false,
+                        "Установлена актуальная версия Relay".to_string(),
+                    ),
+                    UpdateCheckOutcome::Available { version, url, summary } => {
+                        if let Ok(mut guard) = url_slot.lock() {
+                            *guard = url;
+                        }
+                        let st = if summary.is_empty() {
+                            format!("Доступна версия {version}")
+                        } else {
+                            format!("Доступна {version}: {summary}")
+                        };
+                        (st, true, format!("Доступно обновление Relay {version}"))
+                    }
+                    UpdateCheckOutcome::Error(msg) => (msg.clone(), false, msg),
+                };
+                let weak_clear = weak.clone();
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_update_checking(false);
+                    ui.set_update_available(available);
+                    ui.set_update_status(status.into());
+                    ui.set_toast_text(toast.into());
+                });
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let _ = weak_clear.upgrade_in_event_loop(|ui| {
+                    ui.set_toast_text("".into());
+                });
+            });
+        }
+        AppCommand::OpenUpdateUrl => {
+            let url = state
+                .update_url
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            if !url.is_empty() {
+                crate::service::updates::open_url(&url);
+            }
+        }
         AppCommand::ClearRelayPool => {
             handlers::handle_simple_engine_op(
                 Arc::clone(&state.engine),

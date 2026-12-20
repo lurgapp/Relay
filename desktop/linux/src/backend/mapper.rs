@@ -39,6 +39,14 @@ pub fn msg_status_code(status: MessageStatus) -> i32 {
     }
 }
 
+pub fn flatten_preview(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn normalize_newlines(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 pub fn map_chat(chat: &ChatSummary, contacts: &HashMap<String, Contact>) -> ChatItem {
     let preview = if chat.last_message_preview.trim().is_empty() {
         match chat.kind {
@@ -47,7 +55,7 @@ pub fn map_chat(chat: &ChatSummary, contacts: &HashMap<String, Contact>) -> Chat
             ChatKind::Direct => "Личный E2EE-чат".to_string(),
         }
     } else {
-        chat.last_message_preview.clone()
+        flatten_preview(&chat.last_message_preview)
     };
 
     let contact = contacts.values().find(|c| c.direct_chat_id == chat.id);
@@ -76,7 +84,7 @@ pub fn map_message(msg: &Message, by_id: &HashMap<String, &Message>) -> MessageI
     let (reply_sender, reply_preview) = match reply_msg {
         Some(r) => {
             let preview = if !r.text.trim().is_empty() {
-                r.text.clone()
+                flatten_preview(&r.text)
             } else {
                 match r.kind {
                     MessageKind::Image => "Фотография".to_string(),
@@ -121,7 +129,7 @@ pub fn map_message(msg: &Message, by_id: &HashMap<String, &Message>) -> MessageI
         sender_name: msg.sender_name.clone().into(),
         sender_color_idx: color_index(&msg.sender_id),
         kind: msg_kind_code(msg.kind),
-        text: msg.text.clone().into(),
+        text: normalize_newlines(&msg.text).into(),
         time: format_clock(msg.timestamp_ms).into(),
         status: msg_status_code(msg.status),
         is_outgoing: msg.is_outgoing,

@@ -73,6 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_ack_enabled(config.ack_enabled);
     ui.set_close_to_tray(config.close_to_tray);
     ui.set_keyring_backend(master.backend_label.clone().into());
+    ui.set_app_version(service::updates::CURRENT_VERSION.into());
 
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<AppCommand>();
     let (events_tx, events_rx) = mpsc::unbounded_channel::<EngineEvents>();
@@ -116,6 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pending_texts: Vec::new(),
         tray_unread: Arc::clone(&tray_unread),
         tray_peers: Arc::clone(&tray_peers),
+        update_url: Arc::new(std::sync::Mutex::new(String::new())),
     };
 
     runtime.spawn(async move {

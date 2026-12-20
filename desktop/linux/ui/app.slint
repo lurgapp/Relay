@@ -67,8 +67,13 @@ export component MainWindow inherits Window {
     in-out property <string> fingerprint-short: "ed25519: …";
 
     in-out property <string> my-nickname: "Relay";
+    in-out property <string> nickname-draft: "";
     in-out property <string> my-initials: "R";
     in-out property <int> my-avatar-idx: 0;
+    in-out property <string> app-version: "1.9.0";
+    in-out property <string> update-status: "Установленная версия";
+    in-out property <bool> update-checking: false;
+    in-out property <bool> update-available: false;
     in-out property <string> keyring-backend: "Secret Service";
     in-out property <string> relay-pool-bytes: "0 Б";
     in-out property <bool> relay-enabled: true;
@@ -114,6 +119,8 @@ export component MainWindow inherits Window {
     callback toggle-ack(bool);
     callback toggle-tray(bool);
     callback set-theme-mode(int);
+    callback check-updates();
+    callback open-update();
     callback clear-relay-pool();
 
     // Global keyboard shortcuts (Ctrl+K, Ctrl+F, Esc)
@@ -168,7 +175,10 @@ export component MainWindow inherits Window {
                 open-create-group => { root.modal-error = ""; root.active-modal = "create-group"; }
                 open-my-qr => { root.open-my-qr(); }
                 open-add-contact => { root.modal-error = ""; root.active-modal = "add-contact"; }
-                open-settings => { root.active-modal = "settings"; }
+                open-settings => {
+                    root.nickname-draft = root.my-nickname;
+                    root.active-modal = "settings";
+                }
             }
 
             if !root.is-compact || root.selected-chat-id != "" : Rectangle {
@@ -217,7 +227,8 @@ export component MainWindow inherits Window {
 
     // Modals
     if root.active-modal == "settings" : SettingsModal {
-        nickname <=> root.my-nickname;
+        nickname: root.my-nickname;
+        nickname-draft <=> root.nickname-draft;
         initials: root.my-initials;
         avatar-idx: root.my-avatar-idx;
         fingerprint-short: root.fingerprint-short;
@@ -228,6 +239,10 @@ export component MainWindow inherits Window {
         ack-enabled <=> root.ack-enabled;
         close-to-tray <=> root.close-to-tray;
         theme-mode <=> root.theme-mode;
+        app-version: root.app-version;
+        update-status: root.update-status;
+        update-checking: root.update-checking;
+        update-available: root.update-available;
         close => { root.active-modal = ""; }
         save-nickname(n) => { root.save-nickname(n); }
         copy-fingerprint => { root.copy-fingerprint(); }
@@ -237,6 +252,8 @@ export component MainWindow inherits Window {
         toggle-ack(v) => { root.toggle-ack(v); }
         toggle-tray(v) => { root.toggle-tray(v); }
         set-theme(m) => { Theme.mode = m; root.theme-mode = m; root.set-theme-mode(m); }
+        check-updates => { root.check-updates(); }
+        open-update => { root.open-update(); }
         clear-relay-pool => { root.clear-relay-pool(); }
         request-wipe => { root.active-modal = "wipe"; }
     }
@@ -312,6 +329,7 @@ export component MainWindow inherits Window {
     // Toast notification pill
     if root.toast-text != "" : Rectangle {
         y: parent.height - 76px;
+        width: toast-layout.preferred-width;
         x: (parent.width - self.width) / 2;
         height: 36px;
         border-radius: 18px;
@@ -319,7 +337,7 @@ export component MainWindow inherits Window {
         border-width: 1px;
         border-color: Theme.accent;
 
-        HorizontalLayout {
+        toast-layout := HorizontalLayout {
             padding-left: 16px; padding-right: 16px;
             Text {
                 text: root.toast-text;

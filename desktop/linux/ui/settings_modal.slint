@@ -46,7 +46,8 @@ component SettingRowItem inherits Rectangle {
 }
 
 export component SettingsModal inherits Rectangle {
-    in-out property <string> nickname: "";
+    in property <string> nickname: "";
+    in-out property <string> nickname-draft: "";
     in property <string> initials: "R";
     in property <int> avatar-idx: 0;
     in property <string> fingerprint-short: "ed25519: …";
@@ -58,6 +59,11 @@ export component SettingsModal inherits Rectangle {
     in-out property <bool> close-to-tray: true;
     in-out property <int> theme-mode: 2;
 
+    in property <string> app-version: "1.9.0";
+    in property <string> update-status: "Установленная версия";
+    in property <bool> update-checking: false;
+    in property <bool> update-available: false;
+
     callback close();
     callback save-nickname(string);
     callback copy-fingerprint();
@@ -67,6 +73,8 @@ export component SettingsModal inherits Rectangle {
     callback toggle-ack(bool);
     callback toggle-tray(bool);
     callback set-theme(int);
+    callback check-updates();
+    callback open-update();
     callback clear-relay-pool();
     callback request-wipe();
 
@@ -136,20 +144,33 @@ export component SettingsModal inherits Rectangle {
                     SettingGroupCard {
                         SettingRowItem {
                             title: "Имя в эфире";
-                            Rectangle {
-                                width: 170px; height: 30px;
-                                border-radius: 8px;
-                                background: Theme.surface-alt;
-                                y: (parent.height - self.height) / 2;
-                                TextInput {
-                                    text <=> root.nickname;
-                                    color: Theme.accent;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    horizontal-alignment: right;
-                                    vertical-alignment: center;
-                                    x: 8px; width: parent.width - 16px; height: parent.height;
-                                    accepted => { root.save-nickname(self.text); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                horizontal-stretch: 0;
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 8px;
+                                    background: Theme.surface-alt;
+                                    border-width: 1px;
+                                    border-color: nick-edit.has-focus ? Theme.accent : Theme.line;
+                                    y: (parent.height - self.height) / 2;
+                                    nick-edit := TextInput {
+                                        text <=> root.nickname-draft;
+                                        color: Theme.accent;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                        x: 8px; width: parent.width - 16px; height: parent.height;
+                                        accepted => { root.save-nickname(self.text); }
+                                    }
+                                }
+                                if root.nickname-draft != "" && root.nickname-draft != root.nickname : ActionButton {
+                                    label: "ОК";
+                                    primary: true;
+                                    height: 32px;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.save-nickname(root.nickname-draft); }
                                 }
                             }
                         }
@@ -216,6 +237,33 @@ export component SettingsModal inherits Rectangle {
                             ActionButton { label: "Светлая"; primary: root.theme-mode == 0; horizontal-stretch: 1; clicked => { root.set-theme(0); } }
                             ActionButton { label: "Тёмная"; primary: root.theme-mode == 1; horizontal-stretch: 1; clicked => { root.set-theme(1); } }
                             ActionButton { label: "AMOLED"; primary: root.theme-mode == 2; horizontal-stretch: 1; clicked => { root.set-theme(2); } }
+                        }
+                    }
+
+                    Text { text: "ОБНОВЛЕНИЯ"; color: Theme.muted; font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; }
+                    SettingGroupCard {
+                        SettingRowItem {
+                            title: "Relay " + root.app-version;
+                            subtitle: root.update-status;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                horizontal-stretch: 0;
+                                if root.update-available : ActionButton {
+                                    label: "Скачать";
+                                    primary: true;
+                                    height: 32px;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.open-update(); }
+                                }
+                                ActionButton {
+                                    label: root.update-checking ? "Проверка…" : "Проверить";
+                                    primary: !root.update-available;
+                                    enabled: !root.update-checking;
+                                    height: 32px;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.check-updates(); }
+                                }
+                            }
                         }
                     }
 

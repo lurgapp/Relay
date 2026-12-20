@@ -278,17 +278,25 @@ export component ChatPane inherits Rectangle {
                 }
             }
 
+            // Context menu dismiss backdrop
+            if root.menu-open : TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { root.menu-open = false; }
+            }
+
             // Context menu dropdown for chat header
             if root.menu-open : Rectangle {
                 x: parent.width - 216px;
                 y: 6px;
                 width: 204px;
+                height: menu-layout.preferred-height;
                 border-radius: 14px;
                 background: Theme.surface;
                 border-width: 1px;
                 border-color: Theme.card-line;
 
-                VerticalLayout {
+                menu-layout := VerticalLayout {
                     padding: 6px;
                     spacing: 2px;
 
@@ -439,7 +447,7 @@ export component ChatPane inherits Rectangle {
                         Rectangle {
                             horizontal-stretch: 1;
                             min-width: 80px;
-                            min-height: 36px;
+                            height: max(36px, min(128px, composer-input.preferred-height + 16px));
                             background: transparent;
 
                             if root.composer-text == "" : Text {
@@ -447,9 +455,10 @@ export component ChatPane inherits Rectangle {
                                 color: Theme.muted;
                                 font-size: 13.5px;
                                 vertical-alignment: center;
-                                x: 2px;
-                                width: parent.width - 4px;
+                                x: 4px;
+                                width: parent.width - 8px;
                                 height: parent.height;
+                                wrap: no-wrap;
                                 overflow: elide;
                             }
 
@@ -460,9 +469,10 @@ export component ChatPane inherits Rectangle {
                                 vertical-alignment: center;
                                 single-line: false;
                                 wrap: word-wrap;
-                                x: 2px;
-                                width: parent.width - 4px;
-                                height: parent.height;
+                                x: 4px;
+                                y: 8px;
+                                width: parent.width - 8px;
+                                height: parent.height - 16px;
                                 key-pressed(event) => {
                                     if (event.text == Key.Return && !event.modifiers.shift) {
                                         if (root.composer-text != "") {
