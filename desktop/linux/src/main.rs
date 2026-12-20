@@ -52,6 +52,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .block_on(keyring::load_or_create_master_key(&data_dir))
         .map_err(|e| format!("Keyring/storage init failed: {e}"))?;
 
+    // Keep Tokio reactor context on the UI thread: `i-slint-backend-winit` pulls
+    // `ashpd` -> `zbus 4.4` with Tokio enabled (via `oo7`), which calls
+    // `tokio::task::spawn_blocking` directly on the main thread.
+    let rt_guard = runtime.enter();
+
     let engine = RelayEngine::open(
         db_path.to_string_lossy().to_string(),
         media_dir.to_string_lossy().to_string(),
@@ -164,6 +169,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     ui.show()?;
     slint::run_event_loop_until_quit()?;
+    drop(rt_guard);
     let _ = runtime.block_on(tokio::time::timeout(
         std::time::Duration::from_secs(2),
         ble_shutdown.shutdown(),
