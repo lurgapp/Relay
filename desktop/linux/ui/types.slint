@@ -39,6 +39,12 @@ export struct MessageItem {
     media-progress: float,
     media-progress-label: string,
     media-complete: bool,
+    // 0 = File, 1 = Image, 2 = Video
+    media-kind: int,
+    has-media-preview: bool,
+    media-preview: image,
+    media-preview-width: int,
+    media-preview-height: int,
     ttl-label: string,
 }
 

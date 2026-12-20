@@ -7,8 +7,7 @@ use crate::config::DesktopConfig;
 use crate::keyring;
 use crate::qr::generate_qr_image;
 use crate::service::files::{
-    detect_media_type, open_media_file, pick_file_dialog, validate_file_for_send,
-    DESKTOP_CHUNK_SIZE,
+    detect_media_type, pick_file_dialog, validate_file_for_send, DESKTOP_CHUNK_SIZE,
 };
 use crate::MainWindow;
 
@@ -312,10 +311,6 @@ pub fn handle_copy_text(text: &str, state: &AppState, weak: Weak<MainWindow>, to
         let _ = cb.set_text(text.to_string());
         state.show_toast(weak, toast);
     }
-}
-
-pub fn handle_open_media(path: &str) {
-    open_media_file(path);
 }
 
 pub async fn handle_simple_engine_op<F>(

@@ -144,14 +144,35 @@ fun ChatScreen(
         if (uri != null) {
             Haptics.tick(view)
             scope.launch {
+                val mime = withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.getType(uri) }.getOrNull()
+                }
+                val isVideo = mime?.startsWith("video/", ignoreCase = true) == true
                 val file = withContext(Dispatchers.IO) {
-                    runCatching { MediaPipeline.compressImage(context, uri) }.getOrNull()
+                    runCatching {
+                        if (isVideo) {
+                            val displayName = context.contentResolver.query(
+                                uri,
+                                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                null, null, null,
+                            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                            val ext = mime?.substringAfter('/')?.substringBefore('+') ?: "mp4"
+                            val safeName = displayName?.takeIf { it.isNotBlank() } ?: "video.$ext"
+                            MediaPipeline.copyToCache(context, uri, safeName)
+                        } else {
+                            MediaPipeline.compressImage(context, uri)
+                        }
+                    }.getOrNull()
                 }
                 if (file != null) {
-                    vm.sendMedia(file.absolutePath, MediaType.IMAGE)
+                    vm.sendMedia(file.absolutePath, if (isVideo) MediaType.FILE else MediaType.IMAGE)
                 } else {
                     Haptics.heavy(view)
-                    Toast.makeText(context, "Не удалось подготовить фото", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        if (isVideo) "Не удалось подготовить видео" else "Не удалось подготовить фото",
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
         }
@@ -246,7 +267,7 @@ fun ChatScreen(
                     Haptics.recordCancel(view)
                     Toast.makeText(context, "Фото доступны только в личных и групповых чатах", Toast.LENGTH_SHORT).show()
                 } else {
-                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                 }
             },
             recording = voiceState.recording,
@@ -367,9 +388,17 @@ fun ChatScreen(
     }
 
     preview?.let { message ->
-        val path = message.media?.filePath
-        if (path != null) {
-            PhotoViewerDialog(path = path, onDismiss = { preview = null })
+        val galleryItems = remember(messages, message.id) {
+            val viewable = messages.filter { isViewableMedia(it) }
+            if (viewable.any { it.id == message.id }) viewable else listOf(message)
         }
+        val initialIdx = remember(galleryItems, message.id) {
+            galleryItems.indexOfFirst { it.id == message.id }.coerceAtLeast(0)
+        }
+        MediaGalleryViewer(
+            items = galleryItems,
+            initialIndex = initialIdx,
+            onDismiss = { preview = null },
+        )
     }
 }

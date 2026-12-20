@@ -44,6 +44,38 @@ impl Database {
         Ok(())
     }
 
+    pub fn enqueue_packets_batch(
+        &self,
+        batch: &[([u8; 16], String, Vec<u8>, &'static str, u8, String)],
+    ) -> Result<()> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let now = now_ms();
+        let conn = self.conn.lock();
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT OR IGNORE INTO outbox
+                    (packet_id,peer_id,bytes,kind,priority,message_id,attempts,last_sent_at_ms,created_at_ms)
+                 VALUES (?1,?2,?3,?4,?5,?6,0,NULL,?7)",
+            )?;
+            for (packet_id, peer_id, bytes, kind, priority, message_id) in batch {
+                stmt.execute(params![
+                    packet_id.as_slice(),
+                    peer_id,
+                    bytes,
+                    kind,
+                    *priority as i32,
+                    message_id,
+                    now
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Selective retransmit with exponential backoff:
     /// attempt 0 -> immediate, 1 -> 4s, 2 -> 8s, 3 -> 16s, 4 -> 32s, 5 -> 64s, 6 -> 128s, >=7 -> 256s.
     pub fn next_outbox(

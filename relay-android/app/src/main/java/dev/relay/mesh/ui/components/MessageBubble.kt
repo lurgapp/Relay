@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -196,7 +197,14 @@ fun MessageBubble(
                         )
                     }
                     MessageKind.FILE -> {
-                        FileContent(message)
+                        FileContent(
+                            message = message,
+                            onOpenMedia = onOpenMedia,
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menuExpanded = true
+                            },
+                        )
                         FooterRow(
                             message.timestampMs,
                             outgoing,
@@ -424,39 +432,80 @@ private fun ImageContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileContent(message: Message) {
+private fun FileContent(
+    message: Message,
+    onOpenMedia: (Message) -> Unit,
+    onLongClick: () -> Unit,
+) {
     val media = message.media
     val colors = LocalRelayColors.current
+    val view = LocalView.current
+    val path = media?.filePath
+    val exists = media?.complete == true && path != null && File(path).exists()
+    val name = media?.fileName.orEmpty()
+    val mime = media?.mimeType.orEmpty()
+    val ext = name.substringAfterLast('.', "").lowercase()
+    val isVideo = mime.startsWith("video/", ignoreCase = true) ||
+        ext in setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v")
+    val totalChunks = (media?.totalChunks?.toInt() ?: 1).coerceAtLeast(1)
+    val recvChunks = (media?.receivedChunks?.toInt() ?: 0).coerceAtMost(totalChunks)
+    val subtitle = when {
+        media == null -> "Готовится"
+        !media.complete -> "${formatBytes(media.sizeBytes.toLong())} • $recvChunks/$totalChunks"
+        isVideo -> "Видео • ${formatBytes(media.sizeBytes.toLong())}"
+        else -> formatBytes(media.sizeBytes.toLong())
+    }
+
     Row(
         modifier = Modifier
             .padding(vertical = 3.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.accent.copy(alpha = 0.06f))
+            .background(colors.accent.copy(alpha = 0.08f))
+            .combinedClickable(
+                onClick = {
+                    if (exists) {
+                        Haptics.click(view)
+                        onOpenMedia(message)
+                    }
+                },
+                onLongClick = onLongClick,
+            )
             .padding(9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Box(
-            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(colors.accent.copy(alpha = 0.14f)),
+            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(colors.accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.Description, contentDescription = null, tint = colors.accent)
+            if (media != null && !media.complete) {
+                CircularProgressIndicator(
+                    progress = { recvChunks.toFloat() / totalChunks },
+                    color = colors.accent,
+                    trackColor = colors.accent.copy(alpha = 0.18f),
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(24.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = if (isVideo) Icons.Rounded.PlayArrow else Icons.Rounded.Description,
+                    contentDescription = if (isVideo) "Воспроизвести видео" else null,
+                    tint = colors.accent,
+                )
+            }
         }
         Column {
             Text(
-                media?.fileName ?: "Файл",
+                media?.fileName ?: if (isVideo) "Видео" else "Файл",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 210.dp),
             )
-            Text(
-                media?.let { formatBytes(it.sizeBytes.toLong()) } ?: "Готовится",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.muted,
-            )
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = colors.muted)
         }
     }
 }

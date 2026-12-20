@@ -22,8 +22,8 @@ android {
         applicationId = "dev.relay.mesh"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.9.1"
+        versionCode = 18
+        versionName = "1.9.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://relay.lurg.pro/update.json\"")

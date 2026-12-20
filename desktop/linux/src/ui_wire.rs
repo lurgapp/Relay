@@ -83,6 +83,25 @@ pub fn wire_callbacks(
             let _ = tx.send(AppCommand::OpenMedia(p.to_string()));
         });
     }
+    on!(on_viewer_close, AppCommand::ViewerClose);
+    on!(on_viewer_prev, AppCommand::ViewerPrev);
+    on!(on_viewer_next, AppCommand::ViewerNext);
+    on!(on_viewer_toggle_play, AppCommand::ViewerTogglePlay);
+    {
+        let tx = tx.clone();
+        ui.on_viewer_seek(move |f| {
+            let _ = tx.send(AppCommand::ViewerSeek(f));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_viewer_seek_delta(move |d| {
+            let _ = tx.send(AppCommand::ViewerSeekDelta(d as f64));
+        });
+    }
+    on!(on_viewer_toggle_mute, AppCommand::ViewerToggleMute);
+    on!(on_viewer_save, AppCommand::ViewerSave);
+    on!(on_viewer_open_external, AppCommand::ViewerOpenExternal);
     {
         let tx = tx.clone();
         ui.on_revoke_message(move |id| {

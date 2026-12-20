@@ -193,7 +193,7 @@ class ChatViewModel(
         }
     }
 
-    fun sendMedia(path: String, type: MediaType, chunkSize: UInt = 4096u) {
+    fun sendMedia(path: String, type: MediaType, chunkSize: UInt = 15360u) {
         viewModelScope.launch {
             _sending.value = true
             runCatching { repository.sendMedia(chatId, path, type, chunkSize) }

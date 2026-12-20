@@ -1,6 +1,6 @@
 [package]
 name = "relay-desktop-linux"
-version = "1.9.4"
+version = "1.9.5"
 edition = "2021"
 rust-version = "1.80"
 description = "Native Linux desktop client for Relay mesh messenger (Wayland & X11)"

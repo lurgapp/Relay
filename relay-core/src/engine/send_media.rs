@@ -300,6 +300,8 @@ impl RelayEngine {
             .set_media_path(media_id, &durable.to_string_lossy())?;
         let mut file = std::fs::File::open(&durable)?;
         let mut buffer = vec![0u8; chunk_size as usize];
+        let mut direct_batch: Vec<([u8; 16], String, Vec<u8>, &'static str, u8, String)> =
+            Vec::with_capacity(64);
         for index in 0..total_chunks {
             use std::io::Read;
             let mut filled = 0usize;
@@ -339,7 +341,7 @@ impl RelayEngine {
                     data: buffer[..filled].to_vec(),
                 };
                 for recipient in recipients {
-                    self.queue_direct_envelope(
+                    let (packet_id, bytes) = self.build_direct_envelope_bytes(
                         recipient,
                         chat_id,
                         message_id,
@@ -349,8 +351,23 @@ impl RelayEngine {
                         7,
                         false,
                     )?;
+                    direct_batch.push((
+                        packet_id,
+                        recipient.user_id.clone(),
+                        bytes,
+                        WireKind::MediaChunk.as_str(),
+                        WireKind::MediaChunk.priority(),
+                        message_id.to_string(),
+                    ));
+                    if direct_batch.len() >= 64 {
+                        self.db.enqueue_packets_batch(&direct_batch)?;
+                        direct_batch.clear();
+                    }
                 }
             }
+        }
+        if !direct_batch.is_empty() {
+            self.db.enqueue_packets_batch(&direct_batch)?;
         }
         Ok(())
     }

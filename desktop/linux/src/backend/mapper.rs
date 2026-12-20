@@ -8,7 +8,73 @@ use crate::format::{
 };
 use crate::transport::ble::BlePeerInfo;
 use crate::transport::LanPeer;
+use crate::service::files::DecodedFrame;
 use crate::{ChatItem, DiagnosticsData, MessageItem, PeerItem};
+
+pub struct MessageViewData {
+    pub id: String,
+    pub sender_id: String,
+    pub sender_name: String,
+    pub sender_color_idx: i32,
+    pub kind: i32,
+    pub text: String,
+    pub time: String,
+    pub status: i32,
+    pub is_outgoing: bool,
+    pub reply_to_id: String,
+    pub reply_sender: String,
+    pub reply_preview: String,
+    pub media_name: String,
+    pub media_size: String,
+    pub media_path: String,
+    pub media_progress: f32,
+    pub media_progress_label: String,
+    pub media_complete: bool,
+    pub media_kind: i32,
+    pub preview: Option<DecodedFrame>,
+    pub ttl_label: String,
+}
+
+impl MessageViewData {
+    pub fn into_slint(self) -> MessageItem {
+        let (has_media_preview, media_preview, media_preview_width, media_preview_height) =
+            match self.preview {
+                Some(frame) => (
+                    true,
+                    frame.clone().into_slint_image(),
+                    frame.width as i32,
+                    frame.height as i32,
+                ),
+                None => (false, slint::Image::default(), 0, 0),
+            };
+        MessageItem {
+            id: self.id.into(),
+            sender_id: self.sender_id.into(),
+            sender_name: self.sender_name.into(),
+            sender_color_idx: self.sender_color_idx,
+            kind: self.kind,
+            text: self.text.into(),
+            time: self.time.into(),
+            status: self.status,
+            is_outgoing: self.is_outgoing,
+            reply_to_id: self.reply_to_id.into(),
+            reply_sender: self.reply_sender.into(),
+            reply_preview: self.reply_preview.into(),
+            media_name: self.media_name.into(),
+            media_size: self.media_size.into(),
+            media_path: self.media_path.into(),
+            media_progress: self.media_progress,
+            media_progress_label: self.media_progress_label.into(),
+            media_complete: self.media_complete,
+            media_kind: self.media_kind,
+            has_media_preview,
+            media_preview,
+            media_preview_width,
+            media_preview_height,
+            ttl_label: self.ttl_label.into(),
+        }
+    }
+}
 
 pub fn chat_kind_code(kind: ChatKind) -> i32 {
     match kind {
@@ -79,7 +145,11 @@ pub fn map_chat(chat: &ChatSummary, contacts: &HashMap<String, Contact>) -> Chat
     }
 }
 
-pub fn map_message(msg: &Message, by_id: &HashMap<String, &Message>) -> MessageItem {
+pub fn map_message(
+    msg: &Message,
+    by_id: &HashMap<String, &Message>,
+    preview: Option<DecodedFrame>,
+) -> MessageViewData {
     let reply_msg = msg.reply_to_id.as_deref().and_then(|id| by_id.get(id).copied());
     let (reply_sender, reply_preview) = match reply_msg {
         Some(r) => {
@@ -99,11 +169,19 @@ pub fn map_message(msg: &Message, by_id: &HashMap<String, &Message>) -> MessageI
         None => (String::new(), String::new()),
     };
 
-    let (media_name, media_size, media_path, media_progress, media_progress_label, media_complete) =
+    let (media_name, media_size, media_path, media_progress, media_progress_label, media_complete, media_kind) =
         match &msg.media {
             Some(m) => {
                 let total = m.total_chunks.max(1);
                 let recv = m.received_chunks.min(total);
+                let name_p = std::path::Path::new(&m.file_name);
+                let kind_code = if crate::service::files::is_video_path(name_p) {
+                    2
+                } else if msg.kind == MessageKind::Image || crate::service::files::is_image_path(name_p) {
+                    1
+                } else {
+                    0
+                };
                 (
                     m.file_name.clone(),
                     format_bytes(m.size_bytes),
@@ -111,9 +189,10 @@ pub fn map_message(msg: &Message, by_id: &HashMap<String, &Message>) -> MessageI
                     recv as f32 / total as f32,
                     format!("{recv}/{total}"),
                     m.complete,
+                    kind_code,
                 )
             }
-            None => (String::new(), String::new(), String::new(), 1.0, String::new(), true),
+            None => (String::new(), String::new(), String::new(), 1.0, String::new(), true, 0),
         };
 
     let ttl_label = msg
@@ -123,26 +202,28 @@ pub fn map_message(msg: &Message, by_id: &HashMap<String, &Message>) -> MessageI
         .map(|s| format!("⏱ {s}"))
         .unwrap_or_default();
 
-    MessageItem {
-        id: msg.id.clone().into(),
-        sender_id: msg.sender_id.clone().into(),
-        sender_name: msg.sender_name.clone().into(),
+    MessageViewData {
+        id: msg.id.clone(),
+        sender_id: msg.sender_id.clone(),
+        sender_name: msg.sender_name.clone(),
         sender_color_idx: color_index(&msg.sender_id),
         kind: msg_kind_code(msg.kind),
-        text: normalize_newlines(&msg.text).into(),
-        time: format_clock(msg.timestamp_ms).into(),
+        text: normalize_newlines(&msg.text),
+        time: format_clock(msg.timestamp_ms),
         status: msg_status_code(msg.status),
         is_outgoing: msg.is_outgoing,
-        reply_to_id: msg.reply_to_id.clone().unwrap_or_default().into(),
-        reply_sender: reply_sender.into(),
-        reply_preview: reply_preview.into(),
-        media_name: media_name.into(),
-        media_size: media_size.into(),
-        media_path: media_path.into(),
+        reply_to_id: msg.reply_to_id.clone().unwrap_or_default(),
+        reply_sender,
+        reply_preview,
+        media_name,
+        media_size,
+        media_path,
         media_progress,
-        media_progress_label: media_progress_label.into(),
+        media_progress_label,
         media_complete,
-        ttl_label: ttl_label.into(),
+        media_kind,
+        preview,
+        ttl_label,
     }
 }
 

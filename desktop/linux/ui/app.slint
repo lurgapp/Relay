@@ -4,6 +4,7 @@ import { EmptyDetailView } from "components.slint";
 import { Sidebar } from "sidebar.slint";
 import { ChatPane } from "chat_pane.slint";
 import { SettingsModal } from "settings_modal.slint";
+import { MediaViewerOverlay } from "media_viewer.slint";
 import {
     OnboardingOverlay,
     QrModal,
@@ -87,6 +88,23 @@ export component MainWindow inherits Window {
     in-out property <string> peer-addr-input: "127.0.0.1:47471";
     in-out property <string> toast-text: "";
 
+    // In-app Telegram-style media viewer state
+    in-out property <bool> viewer-open: false;
+    in-out property <string> viewer-name: "";
+    in-out property <string> viewer-size: "";
+    in-out property <string> viewer-counter: "";
+    in-out property <bool> viewer-has-image: false;
+    in-out property <image> viewer-image;
+    in-out property <bool> viewer-is-video: false;
+    in-out property <bool> viewer-is-playing: false;
+    in-out property <bool> viewer-muted: false;
+    in-out property <bool> viewer-has-ffmpeg: true;
+    in-out property <bool> viewer-can-prev: false;
+    in-out property <bool> viewer-can-next: false;
+    in-out property <float> viewer-progress: 0.0;
+    in-out property <string> viewer-pos-label: "0:00";
+    in-out property <string> viewer-dur-label: "0:00";
+
     // Callbacks handled in Rust
     callback onboarding-start(string);
     callback select-chat(string);
@@ -99,6 +117,15 @@ export component MainWindow inherits Window {
     callback cancel-reply();
     callback copy-text(string);
     callback open-media(string);
+    callback viewer-close();
+    callback viewer-prev();
+    callback viewer-next();
+    callback viewer-toggle-play();
+    callback viewer-seek(float);
+    callback viewer-seek-delta(float);
+    callback viewer-toggle-mute();
+    callback viewer-save();
+    callback viewer-open-external();
     callback revoke-message(string);
     callback open-my-qr();
     callback open-group-qr();
@@ -324,6 +351,35 @@ export component MainWindow inherits Window {
         error-text: root.onboarding-error;
         busy: root.onboarding-busy;
         start-onboarding(n) => { root.onboarding-start(n); }
+    }
+
+    // In-app media viewer overlay (photos, videos with scrub bar, save as)
+    if root.viewer-open : MediaViewerOverlay {
+        width: parent.width;
+        height: parent.height;
+        media-name: root.viewer-name;
+        media-size: root.viewer-size;
+        counter: root.viewer-counter;
+        has-image: root.viewer-has-image;
+        media-image: root.viewer-image;
+        is-video: root.viewer-is-video;
+        is-playing: root.viewer-is-playing;
+        muted: root.viewer-muted;
+        has-ffmpeg: root.viewer-has-ffmpeg;
+        can-prev: root.viewer-can-prev;
+        can-next: root.viewer-can-next;
+        progress: root.viewer-progress;
+        pos-label: root.viewer-pos-label;
+        dur-label: root.viewer-dur-label;
+        close => { root.viewer-close(); }
+        prev => { root.viewer-prev(); }
+        next => { root.viewer-next(); }
+        toggle-play => { root.viewer-toggle-play(); }
+        seek(f) => { root.viewer-seek(f); }
+        seek-delta(d) => { root.viewer-seek-delta(d); }
+        toggle-mute => { root.viewer-toggle-mute(); }
+        save-clicked => { root.viewer-save(); }
+        open-external => { root.viewer-open-external(); }
     }
 
     // Toast notification pill

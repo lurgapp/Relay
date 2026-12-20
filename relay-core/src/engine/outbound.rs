@@ -160,6 +160,40 @@ impl RelayEngine {
         Ok(packet.header.packet_id)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn build_direct_envelope_bytes(
+        &self,
+        recipient: &Contact,
+        chat_id: &str,
+        message_id: &str,
+        timestamp_ms: i64,
+        kind: WireKind,
+        body: EnvelopeBody,
+        ttl: u8,
+        force_bootstrap: bool,
+    ) -> Result<([u8; 16], Vec<u8>)> {
+        let me = self.require_identity()?;
+        let envelope = Envelope {
+            version: PROTOCOL_VERSION,
+            sender_id: me.user_id(),
+            sender_name: me.nickname.clone(),
+            message_id: message_id.to_string(),
+            chat_id: chat_id.to_string(),
+            timestamp_ms,
+            body,
+        };
+        let packet = self.build_direct_packet(
+            &me,
+            recipient,
+            envelope,
+            kind,
+            ttl.min(MAX_RELAY_TTL),
+            force_bootstrap,
+        )?;
+        let bytes = packet.encode()?;
+        Ok((packet.header.packet_id, bytes))
+    }
+
     pub(super) fn refill_outbound(&self, mtu: u32, connected_peers: &[String]) -> Result<()> {
         let now = now_ms();
         let stored = self.db.next_outbox(now, 64, OUTBOX_RETRY_MS)?;

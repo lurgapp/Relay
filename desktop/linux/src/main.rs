@@ -109,7 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ble = BleTransport::new(
         Arc::clone(&engine),
         events_tx,
-        refresh_tx,
+        refresh_tx.clone(),
         Arc::clone(&transport.outbound_notify),
     );
 
@@ -133,6 +133,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tray_unread: Arc::clone(&tray_unread),
         tray_peers: Arc::clone(&tray_peers),
         update_url: Arc::new(std::sync::Mutex::new(String::new())),
+        viewer: Default::default(),
+        thumbs: Default::default(),
+        refresh_tx,
     };
 
     let ble_shutdown = ble.clone();

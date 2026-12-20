@@ -1,5 +1,7 @@
 mod handlers;
 mod mapper;
+mod thumbs;
+mod viewer;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -33,6 +35,15 @@ pub enum AppCommand {
     CancelReply,
     CopyText(String),
     OpenMedia(String),
+    ViewerClose,
+    ViewerPrev,
+    ViewerNext,
+    ViewerTogglePlay,
+    ViewerSeek(f32),
+    ViewerSeekDelta(f64),
+    ViewerToggleMute,
+    ViewerSave,
+    ViewerOpenExternal,
     RevokeMessage(String),
     OpenMyQr,
     OpenGroupQr,
@@ -74,6 +85,9 @@ pub struct AppState {
     pub tray_unread: Arc<AtomicUsize>,
     pub tray_peers: Arc<AtomicUsize>,
     pub update_url: Arc<std::sync::Mutex<String>>,
+    pub viewer: viewer::MediaViewerState,
+    pub thumbs: thumbs::ThumbnailCache,
+    pub refresh_tx: mpsc::UnboundedSender<()>,
 }
 
 impl AppState {
@@ -192,9 +206,15 @@ impl AppState {
             .unwrap_or(0) as i32;
 
         let by_id: HashMap<String, _> = messages.iter().map(|m| (m.id.clone(), m)).collect();
-        let msg_items: Vec<_> = messages
+        let mut thumb_map: HashMap<usize, _> = self
+            .thumbs
+            .collect_and_schedule(&messages, &self.refresh_tx)
+            .into_iter()
+            .collect();
+        let msg_data: Vec<_> = messages
             .iter()
-            .map(|m| mapper::map_message(m, &by_id))
+            .enumerate()
+            .map(|(i, m)| mapper::map_message(m, &by_id, thumb_map.remove(&i)))
             .collect();
         let peer_items = mapper::map_peers(&lan_peers, &ble_peers);
         let diag = mapper::map_diagnostics(
@@ -236,6 +256,7 @@ impl AppState {
             ui.set_selected_chat_subtitle(selected_subtitle.into());
             ui.set_selected_chat_dot_active(selected_dot);
             ui.set_current_auto_delete_sec(auto_del_sec);
+            let msg_items: Vec<_> = msg_data.into_iter().map(|d| d.into_slint()).collect();
             ui.set_messages(ModelRc::from(Rc::new(VecModel::from(msg_items))));
             ui.set_diagnostics(diag);
             ui.set_relay_pool_bytes(pool_bytes_label.into());
@@ -338,7 +359,21 @@ async fn process_command(state: &mut AppState, weak: Weak<MainWindow>, cmd: AppC
             let _ = weak.upgrade_in_event_loop(|ui| ui.set_has_reply(false));
         }
         AppCommand::CopyText(t) => handlers::handle_copy_text(&t, state, weak, "Скопировано"),
-        AppCommand::OpenMedia(p) => handlers::handle_open_media(&p),
+        AppCommand::OpenMedia(p) => {
+            log::info!("OpenMedia clicked: {p}");
+            let eng = Arc::clone(&state.engine);
+            let cid = state.selected_chat_id.clone();
+            state.viewer.open_path(eng, cid, p, weak).await;
+        }
+        AppCommand::ViewerClose => state.viewer.close(weak),
+        AppCommand::ViewerPrev => state.viewer.prev(weak).await,
+        AppCommand::ViewerNext => state.viewer.next(weak).await,
+        AppCommand::ViewerTogglePlay => state.viewer.toggle_play(weak),
+        AppCommand::ViewerSeek(f) => state.viewer.seek_fraction(f, weak),
+        AppCommand::ViewerSeekDelta(d) => state.viewer.seek_delta(d, weak),
+        AppCommand::ViewerToggleMute => state.viewer.toggle_mute(weak),
+        AppCommand::ViewerSave => state.viewer.save_current(state, weak).await,
+        AppCommand::ViewerOpenExternal => state.viewer.play_external(),
         AppCommand::RevokeMessage(msg_id) => {
             if let Some(cid) = state.selected_chat_id.clone() {
                 handlers::handle_simple_engine_op(

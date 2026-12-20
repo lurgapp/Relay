@@ -291,9 +291,18 @@ pub fn verify_pow(packet: &MeshPacket, difficulty: u32) -> bool {
 }
 
 pub fn mine_pow(packet: &mut MeshPacket, difficulty: u32) {
+    let mut base = blake3::Hasher::new();
+    base.update(b"relay-pow-v1");
+    if let Ok(header) = packet.header.encode() {
+        base.update(&header);
+    }
+    base.update(blake3::hash(&packet.payload).as_bytes());
+    base.update(&packet.signature);
     packet.pow_nonce = 0;
     loop {
-        if count_leading_zero_bits(&packet_pow_hash(packet)) >= difficulty {
+        let mut hasher = base.clone();
+        hasher.update(&packet.pow_nonce.to_be_bytes());
+        if count_leading_zero_bits(hasher.finalize().as_bytes()) >= difficulty {
             return;
         }
         packet.pow_nonce = packet.pow_nonce.wrapping_add(1);
@@ -401,5 +410,32 @@ mod tests {
         let mk1 = blake3_kdf(&ck1, b"msg");
         assert_ne!(&*mk0, &*mk1);
         assert_ne!(&*ck0, &*ck1);
+    }
+
+    #[test]
+    fn mine_pow_matches_verify_pow_on_large_payload() {
+        let mut pkt = MeshPacket {
+            header: PacketHeader {
+                wire_version: 2,
+                kind: crate::models::WireKind::MediaChunk,
+                packet_id: [7u8; 16],
+                sender_id: "sender".into(),
+                sender_ed25519: [1u8; 32],
+                sender_x25519: [2u8; 32],
+                ephemeral_x25519: [3u8; 32],
+                recipient_tag: [4u8; 16],
+                created_at_ms: 1_700_000_000_000,
+                expires_at_ms: 1_700_086_400_000,
+                crypto: crate::models::CryptoMode::Noise,
+                nonce: [5u8; 12],
+                payload_len: 16_384,
+            },
+            payload: vec![0xABu8; 16_384],
+            ttl: 7,
+            signature: [9u8; 64],
+            pow_nonce: 0,
+        };
+        mine_pow(&mut pkt, POW_BASE_DIFFICULTY_BITS);
+        assert!(verify_pow(&pkt, POW_BASE_DIFFICULTY_BITS));
     }
 }
