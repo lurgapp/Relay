@@ -50,6 +50,7 @@ pub async fn run_scanner(conn: Connection, transport: BleTransport) {
 
     let connecting: Arc<tokio::sync::Mutex<HashSet<String>>> =
         Arc::new(tokio::sync::Mutex::new(HashSet::new()));
+    let connect_lock: Arc<tokio::sync::Mutex<()>> = Arc::new(tokio::sync::Mutex::new(()));
     let mut ticker = tokio::time::interval(Duration::from_secs(3));
 
     loop {
@@ -109,9 +110,10 @@ pub async fn run_scanner(conn: Connection, transport: BleTransport) {
                 let t = transport.clone();
                 let rk = route_hex.clone();
                 let conn_guard = Arc::clone(&connecting);
+                let dial_lock = Arc::clone(&connect_lock);
                 tokio::spawn(async move {
-                    connect_gatt_client(c, t, dev_path, rk.clone()).await;
-                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    connect_gatt_client(c, t, dev_path, rk.clone(), dial_lock).await;
+                    tokio::time::sleep(Duration::from_secs(3)).await;
                     conn_guard.lock().await.remove(&rk);
                 });
             }
@@ -164,6 +166,7 @@ async fn connect_gatt_client(
     transport: BleTransport,
     dev_path: String,
     route_hex: String,
+    connect_lock: Arc<tokio::sync::Mutex<()>>,
 ) {
     let peer_key = format!("ble:{route_hex}");
     let Ok(dev_proxy) = Proxy::new(&conn, "org.bluez", dev_path.as_str(), "org.bluez.Device1").await
@@ -171,29 +174,48 @@ async fn connect_gatt_client(
         return;
     };
 
-    log::info!("BLE GATT client connecting to {dev_path} (route={})", &route_hex[..8]);
-    let adapter = Proxy::new(&conn, "org.bluez", ADAPTER_PATH, "org.bluez.Adapter1").await.ok();
-    // Pause LE discovery during GATT connect to avoid `le-connection-abort-by-local`.
-    if let Some(ref a) = adapter {
-        let _ = a.call::<_, _, ()>("StopDiscovery", &()).await;
-    }
-    let connect_res = tokio::time::timeout(
-        Duration::from_secs(10),
-        dev_proxy.call::<_, _, ()>("Connect", &()),
-    )
-    .await;
-    if let Some(ref a) = adapter {
-        let _ = a.call::<_, _, ()>("StartDiscovery", &()).await;
-    }
-    match connect_res {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => {
-            log::warn!("BLE Connect({dev_path}) failed: {err}");
-            return;
+    let already_bt_connected = dev_proxy
+        .get_property::<bool>("Connected")
+        .await
+        .unwrap_or(false);
+
+    if already_bt_connected {
+        log::info!("BLE device {dev_path} already connected; attaching GATT directly");
+    } else {
+        let _guard = connect_lock.lock().await;
+        log::info!("BLE GATT client connecting to {dev_path} (route={})", &route_hex[..8]);
+        let adapter = Proxy::new(&conn, "org.bluez", ADAPTER_PATH, "org.bluez.Adapter1").await.ok();
+        // Pause LE discovery during GATT connect to avoid `le-connection-abort-by-local`.
+        if let Some(ref a) = adapter {
+            let _ = a.call::<_, _, ()>("StopDiscovery", &()).await;
         }
-        Err(_) => {
-            log::warn!("BLE Connect({dev_path}) timed out after 10s");
-            return;
+        let connect_res = tokio::time::timeout(
+            Duration::from_secs(10),
+            dev_proxy.call::<_, _, ()>("Connect", &()),
+        )
+        .await;
+        if let Some(ref a) = adapter {
+            let _ = a.call::<_, _, ()>("StartDiscovery", &()).await;
+        }
+        match connect_res {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                let msg = err.to_string();
+                let now_connected = dev_proxy
+                    .get_property::<bool>("Connected")
+                    .await
+                    .unwrap_or(false);
+                if now_connected || msg.contains("Already Connected") {
+                    log::info!("BLE device {dev_path} already connected after Connect error");
+                } else {
+                    log::warn!("BLE Connect({dev_path}) failed: {msg}");
+                    return;
+                }
+            }
+            Err(_) => {
+                log::warn!("BLE Connect({dev_path}) timed out after 10s");
+                return;
+            }
         }
     }
 

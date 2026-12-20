@@ -402,8 +402,12 @@ async fn process_command(state: &mut AppState, weak: Weak<MainWindow>, cmd: AppC
                 let res = tokio::task::spawn_blocking(move || eng.update_nickname(trimmed)).await;
                 match res {
                     Ok(Ok(_)) => {
+                        let nick = draft.clone();
+                        let init = initials(&nick);
                         let _ = weak.upgrade_in_event_loop(move |ui| {
+                            ui.set_my_nickname(nick.into());
                             ui.set_nickname_draft(draft.into());
+                            ui.set_my_initials(init.into());
                         });
                         state.refresh_all(weak.clone()).await;
                         state.show_toast(weak, "Имя обновлено");

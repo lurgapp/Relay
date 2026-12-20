@@ -35,6 +35,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = DesktopConfig::load();
     let data_dir = DesktopConfig::data_dir();
+    let crash_log = data_dir.join("crash.log");
+    std::panic::set_hook(Box::new(move |info| {
+        let bt = std::backtrace::Backtrace::capture();
+        let entry = format!("[{}] PANIC: {info}\n{bt}\n\n", chrono::Local::now().to_rfc3339());
+        log::error!("{entry}");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&crash_log) {
+            use std::io::Write;
+            let _ = f.write_all(entry.as_bytes());
+        }
+    }));
     let db_path = data_dir.join("relay.db");
     let media_dir = data_dir.join("media");
 
@@ -120,6 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         update_url: Arc::new(std::sync::Mutex::new(String::new())),
     };
 
+    let ble_shutdown = ble.clone();
     runtime.spawn(async move {
         spawn_tray(TrayState {
             unread: tray_unread,
@@ -153,5 +164,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     ui.show()?;
     slint::run_event_loop_until_quit()?;
+    let _ = runtime.block_on(tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        ble_shutdown.shutdown(),
+    ));
     Ok(())
 }

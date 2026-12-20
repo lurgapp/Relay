@@ -72,3 +72,21 @@ pub async fn register_advertisement(conn: &Connection, route_id: [u8; 8]) -> Res
     log::info!("BLE LE advertisement registered (company_id=0x{COMPANY_ID:04X})");
     Ok(())
 }
+
+pub async fn unregister_advertisement(conn: &Connection) {
+    let Ok(adv_mgr) = Proxy::new(
+        conn,
+        "org.bluez",
+        ADAPTER_PATH,
+        "org.bluez.LEAdvertisingManager1",
+    )
+    .await
+    else {
+        return;
+    };
+    if let Ok(adv_path) = zbus::zvariant::ObjectPath::try_from(ADVERT_PATH) {
+        let _ = adv_mgr
+            .call::<_, _, ()>("UnregisterAdvertisement", &(adv_path,))
+            .await;
+    }
+}

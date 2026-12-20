@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use rand::RngCore;
 use relay_core::{EngineEvents, RelayEngine};
+use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, Notify, RwLock};
 use zbus::Connection;
 
@@ -38,6 +39,10 @@ pub struct BleTransport {
     pub peers: Arc<RwLock<HashMap<String, BlePeerInfo>>>,
     /// Outbound frame senders keyed by `ble:<route_hex>` (GATT client write loops)
     pub client_txs: Arc<RwLock<HashMap<String, mpsc::UnboundedSender<Vec<u8>>>>>,
+    /// Active D-Bus connection for clean unregister/disconnect on shutdown
+    pub dbus_conn: Arc<RwLock<Option<Connection>>>,
+    /// Consistent peer key for the connected central writing to our GATT server
+    pub server_peer_key: Arc<RwLock<Option<String>>>,
     /// Flag indicating at least one central subscribed to our GATT server char
     pub server_notifying: Arc<AtomicBool>,
     /// Queue for frames pushed via our GATT server notifications
@@ -55,7 +60,15 @@ impl BleTransport {
         outbound_notify: Arc<Notify>,
     ) -> Self {
         let mut local_route_id = [0u8; 8];
-        rand::rngs::OsRng.fill_bytes(&mut local_route_id);
+        if let Ok(Some(id)) = engine.get_identity() {
+            let mut hasher = Sha256::new();
+            hasher.update(b"relay-ble-route-v1:");
+            hasher.update(id.user_id.as_bytes());
+            let digest = hasher.finalize();
+            local_route_id.copy_from_slice(&digest[..8]);
+        } else {
+            rand::rngs::OsRng.fill_bytes(&mut local_route_id);
+        }
         let local_route_hex = hex::encode(local_route_id);
         Self {
             engine,
@@ -64,12 +77,39 @@ impl BleTransport {
             running: Arc::new(AtomicBool::new(false)),
             peers: Arc::new(RwLock::new(HashMap::new())),
             client_txs: Arc::new(RwLock::new(HashMap::new())),
+            dbus_conn: Arc::new(RwLock::new(None)),
+            server_peer_key: Arc::new(RwLock::new(None)),
             server_notifying: Arc::new(AtomicBool::new(false)),
             server_tx: Arc::new(RwLock::new(None)),
             events_tx,
             refresh_tx,
             outbound_notify,
         }
+    }
+
+    pub async fn shutdown(&self) {
+        let conn_opt = self.dbus_conn.write().await.take();
+        let Some(conn) = conn_opt else {
+            return;
+        };
+        let dev_paths: Vec<String> = self
+            .peers
+            .read()
+            .await
+            .values()
+            .filter(|p| p.connected)
+            .map(|p| p.device_path.clone())
+            .collect();
+        self.client_txs.write().await.clear();
+        for dp in dev_paths {
+            if let Ok(p) = zbus::Proxy::new(&conn, "org.bluez", dp.as_str(), "org.bluez.Device1").await {
+                let _ = p.call::<_, _, ()>("Disconnect", &()).await;
+            }
+        }
+        advert::unregister_advertisement(&conn).await;
+        gatt_server::unregister_gatt_server(&conn).await;
+        self.running.store(false, Ordering::Relaxed);
+        log::info!("BLE BlueZ transport cleanly unregistered");
     }
 
     pub fn is_running(&self) -> bool {
@@ -98,6 +138,7 @@ impl BleTransport {
 
             let (srv_tx, srv_rx) = mpsc::unbounded_channel::<Vec<u8>>();
             *self.server_tx.write().await = Some(srv_tx);
+            *self.dbus_conn.write().await = Some(conn.clone());
 
             if let Err(err) = gatt_server::register_gatt_server(&conn, self.clone(), srv_rx).await {
                 log::warn!("BLE GATT server registration failed: {err}");
@@ -146,8 +187,14 @@ async fn run_ble_outbound_pump(transport: BleTransport) {
         }
 
         let engine = Arc::clone(&transport.engine);
+        let srv_key = transport
+            .server_peer_key
+            .read()
+            .await
+            .clone()
+            .unwrap_or_else(|| "ble:central".to_string());
         let peer_ids_for_core = if client_ids.is_empty() {
-            vec!["ble:server-sub".to_string()]
+            vec![srv_key]
         } else {
             client_ids.clone()
         };

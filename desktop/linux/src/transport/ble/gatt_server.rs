@@ -76,6 +76,7 @@ impl RelayGattChar {
             })
             .unwrap_or_else(|| "central".to_string());
         let peer_key = format!("ble:{device_tag}");
+        *self.transport.server_peer_key.write().await = Some(peer_key.clone());
 
         let engine = Arc::clone(&self.transport.engine);
         let pk = peer_key.clone();
@@ -100,15 +101,23 @@ impl RelayGattChar {
 
     async fn start_notify(&self) {
         self.transport.server_notifying.store(true, Ordering::Relaxed);
-        log::info!("BLE central subscribed to GATT notifications");
+        let peer_key = self
+            .transport
+            .server_peer_key
+            .read()
+            .await
+            .clone()
+            .unwrap_or_else(|| "ble:central".to_string());
+        log::info!("BLE central subscribed to GATT notifications ({peer_key})");
         let eng = Arc::clone(&self.transport.engine);
-        let _ = tokio::task::spawn_blocking(move || eng.on_link_up("ble:central".into())).await;
+        let _ = tokio::task::spawn_blocking(move || eng.on_link_up(peer_key)).await;
         self.transport.wake_outbound();
         let _ = self.transport.refresh_tx.send(());
     }
 
     async fn stop_notify(&self) {
         self.transport.server_notifying.store(false, Ordering::Relaxed);
+        *self.transport.server_peer_key.write().await = None;
         log::info!("BLE central unsubscribed from GATT notifications");
         let _ = self.transport.refresh_tx.send(());
     }
@@ -174,4 +183,16 @@ pub async fn register_gatt_server(
 
     log::info!("BLE GATT server registered ({SERVICE_UUID})");
     Ok(())
+}
+
+pub async fn unregister_gatt_server(conn: &Connection) {
+    let Ok(gatt_mgr) = Proxy::new(conn, "org.bluez", ADAPTER_PATH, "org.bluez.GattManager1").await
+    else {
+        return;
+    };
+    if let Ok(app_path) = ObjectPath::try_from(APP_PATH) {
+        let _ = gatt_mgr
+            .call::<_, _, ()>("UnregisterApplication", &(app_path,))
+            .await;
+    }
 }

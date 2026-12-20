@@ -159,15 +159,16 @@ export component SettingsModal inherits Rectangle {
                                         color: Theme.accent;
                                         font-size: 13px;
                                         font-weight: 600;
-                                        horizontal-alignment: right;
-                                        vertical-alignment: center;
-                                        x: 8px; width: parent.width - 16px; height: parent.height;
+                                        horizontal-alignment: left;
+                                        vertical-alignment: top;
+                                        x: 8px; y: 7px; width: parent.width - 16px; height: parent.height - 14px;
                                         accepted => { root.save-nickname(self.text); }
                                     }
                                 }
-                                if root.nickname-draft != "" && root.nickname-draft != root.nickname : ActionButton {
+                                ActionButton {
                                     label: "ОК";
-                                    primary: true;
+                                    enabled: root.nickname-draft != "" && root.nickname-draft != root.nickname;
+                                    primary: root.nickname-draft != "" && root.nickname-draft != root.nickname;
                                     height: 32px;
                                     y: (parent.height - self.height) / 2;
                                     clicked => { root.save-nickname(root.nickname-draft); }
